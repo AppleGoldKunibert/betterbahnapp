@@ -199,7 +199,8 @@ in `project.pbxproj`: new files join their target automatically.
   `TravelMapSelection` and cached heatmap, km from cached geometry, series from `rememberedFormation`), shared as an
   image (`ImageRenderer`, heatmap card via `Canvas`). `LiveTrainMapView`: one train live on its track
   (`AppModel.geometry(for:)`, never straight lines), opened from `LiveTrainIconTile`; `JourneyMapView` shows running
-  trains too. Both designs (#504): `.mapPanel(in:)` draws what floats on a map (Minimal: card surface with shadow,
+  trains too and loads the track of legs that came without one the same way (meanwhile their stops joined up,
+  Kit `RouteGeometryService.drawnPath`). Both designs (#504): `.mapPanel(in:)` draws what floats on a map (Minimal: card surface with shadow,
   Fahrkarte: Liquid Glass); on Fahrkarte the travel map's range and numbers and the live map's status are tickets
   with `MapTicketLabel` fields. The year review's cards are accent-colored stories on black (Minimal) or tickets on
   `Color.canvas` (Fahrkarte), in the shared image too. Accent marks use `Color.brandText`/`.onBrandText`; the

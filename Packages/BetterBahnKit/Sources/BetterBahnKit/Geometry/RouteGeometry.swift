@@ -20,6 +20,25 @@ public struct RouteGeometryService: Sendable {
         return Double(coordinates.count - 1) >= Polyline.length(coordinates) / 5_000
     }
 
+    /// What a map draws for a leg right now: the looked-up `track`, the leg's own geometry when it
+    /// follows the rails, else its stops joined up. A plain line between the two end stations only
+    /// while nothing better is known yet (the track is still loading or couldn't be found).
+    public static func drawnPath(of leg: Leg, track: [Coordinate]?) -> [Coordinate] {
+        if let track, track.count > 1 { return track }
+        if let geometry = leg.geometry, followsTracks(geometry) { return geometry }
+        let ends = [leg.origin.coordinate, leg.destination.coordinate].compactMap { $0 }
+        // Some sources list the end stations among the stops, others don't.
+        var stops: [Coordinate] = []
+        for point in [leg.origin.coordinate] + leg.stopovers.map(\.station.coordinate) + [leg.destination.coordinate] {
+            guard let point else { continue }
+            if let last = stops.last, last.distance(to: point) < 50 { continue }
+            stops.append(point)
+        }
+        if stops.count > 2 { return stops }
+        if let geometry = leg.geometry, geometry.count > 1 { return geometry }
+        return ends.count == 2 ? ends : []
+    }
+
     public func geometry(for leg: Leg) async -> [Coordinate]? {
         if let geometry = leg.geometry, Self.followsTracks(geometry) { return geometry }
         guard !leg.isWalking else { return nil }

@@ -6483,6 +6483,26 @@ final class PositionsProtocol: URLProtocol, @unchecked Sendable {
         #expect(RouteGeometryService.followsTracks(hop))
     }
 
+    /// The journey map drew Frankfurt → Berlin as one straight line when bahn.de sent no track.
+    @Test func journeyMapFollowsTheStopsUntilTheTrackIsLoaded() {
+        let time = TimeInfo(planned: Date(timeIntervalSince1970: 0), actual: nil)
+        func stop(_ name: String, _ lat: Double, _ lon: Double) -> Stopover {
+            Stopover(station: station(name, name, lat, lon), arrival: time, departure: time,
+                     arrivalPlatform: nil, departurePlatform: nil, cancelled: false)
+        }
+        let stops = [stop("Frankfurt", 50.107, 8.663), stop("Fulda", 50.555, 9.684), stop("Erfurt", 50.972, 11.038),
+                     stop("Berlin", 52.548, 13.388)]
+        var leg = Leg(origin: stops[0].station, destination: stops[3].station, departure: time, arrival: time,
+                      departurePlatform: nil, arrivalPlatform: nil, tripId: nil, line: nil, direction: nil,
+                      isWalking: false, cancelled: false, stopovers: stops, remarks: [], source: .bahnDe,
+                      geometry: [stops[0].station.coordinate!, stops[3].station.coordinate!])
+        #expect(RouteGeometryService.drawnPath(of: leg, track: nil).count == 4)
+        let track = (0...400).map { Coordinate(latitude: 50.107 + Double($0) * 0.006, longitude: 8.663 + Double($0) * 0.012) }
+        #expect(RouteGeometryService.drawnPath(of: leg, track: track) == track)
+        leg.stopovers = [stops[0], stops[3]]
+        #expect(RouteGeometryService.drawnPath(of: leg, track: nil).count == 2)
+    }
+
     @Test func simplifyKeepsTheShape() {
         let track = (0...500).map { i -> Coordinate in
             let t = Double(i) / 500
