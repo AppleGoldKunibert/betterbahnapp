@@ -53,6 +53,11 @@ struct OpenBoardsEntry: Sendable {
     /// The line as passengers see it (e.g. "RE1").
     var lineName: String?
     var event: OpenBoardsEvent
+    /// The stop place the entry is at (a board also lists the station's other levels), for the IRIS lookup of its
+    /// messages' times.
+    var evaNumber: String?
+    /// IRIS's stop id, only on entries made from an IRIS `plan` (see `messageTimes`).
+    var id: String?
 
     /// Whether `category` (as taken from another provider's line name, e.g. "RE") names this train,
     /// either as DB's own category or as the letters of its line name.
@@ -89,6 +94,9 @@ public struct OpenBoardsClient: Sendable {
     /// DB's OpenBoards API through the `Cloudflare/bahnde-proxy` Worker, which adds the API key (a Worker
     /// secret, never in the app), builds DB's POST from this GET and only answers the genuine app (`WorkerAuth`).
     public static let baseURL = URL(string: "https://betterbahn2.betterbahn.workers.dev/openboards/v1")!
+    /// DB's Timetables (IRIS) through the same Worker, only asked for the times of a train's messages, which
+    /// OpenBoards doesn't carry (see `messageTimes`).
+    static let timetablesURL = URL(string: "https://betterbahn2.betterbahn.workers.dev/timetables/v1")!
     /// A stop only counts as a match when its planned time is this close to the leg's.
     static let matchTolerance: TimeInterval = 180
     static let berlin = TimeZone(identifier: "Europe/Berlin")!
@@ -129,6 +137,7 @@ public struct OpenBoardsClient: Sendable {
         }
     }
     private static let cache = Cache<[OpenBoardsEntry]>()
+    private static let irisCache = Cache<[IrisStop]>()
     /// A board carries the schedule and the live changes together, so it is re-fetched at most this often.
     static let boardMaxAge: TimeInterval = 4 * 60
 
@@ -165,6 +174,7 @@ public struct OpenBoardsClient: Sendable {
     /// Drops cached boards so the next lookup asks DB again (e.g. on pull-to-refresh).
     public static func invalidateDelays() async {
         await cache.clear()
+        await irisCache.clear()
     }
 
     /// The `side` board for `evas` between `start` and `end`.
@@ -207,8 +217,68 @@ public struct OpenBoardsClient: Sendable {
     /// the bare schedule as "on time, running" would wipe out what the other provider knows.
     private func liveEvent(eva: String, category: String, number: String, time: Date,
                             side: BoardSide) async -> OpenBoardsEvent? {
-        guard let entries = try? await board(side, eva: eva, around: time) else { return nil }
-        return Self.match(entries, category: category, number: number, plannedTime: time)?.event
+        guard let entries = try? await board(side, eva: eva, around: time),
+              let entry = Self.match(entries, category: category, number: number, plannedTime: time) else { return nil }
+        var event = entry.event
+        if !event.messages.isEmpty {
+            event.messages = await timestamped(event.messages, at: entry.evaNumber ?? eva, category: category, number: number,
+                                               planned: event.planned ?? time, side: side)
+        }
+        return event
+    }
+
+    /// `messages` with the time DB reported each at, which OpenBoards doesn't carry but DB's Timetables (IRIS)
+    /// still does: DB Navigator shows it before the text ("10:10 Reparatur an einem Signal"). Only asked for a train
+    /// that has messages. When IRIS can't tell, they stay without a time.
+    private func timestamped(_ messages: [OpenBoardsMessage], at eva: String, category: String, number: String,
+                             planned: Date, side: BoardSide) async -> [OpenBoardsMessage] {
+        guard let times = await messageTimes(at: eva, category: category, number: number, planned: planned, side: side),
+              !times.isEmpty else { return messages }
+        return messages.map { message in
+            var message = message
+            message.timestamp = times[message.code]
+            return message
+        }
+    }
+
+    /// When each message code was reported for the train at `eva`: the stop is found in IRIS's schedule of that
+    /// hour (`plan`, the only one that names the train), its messages in the change list (`fchg`) by the stop's id.
+    private func messageTimes(at eva: String, category: String, number: String, planned: Date,
+                              side: BoardSide) async -> [Int: Date]? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = Self.berlin
+        let parts = calendar.dateComponents([.year, .month, .day, .hour], from: planned)
+        let day = String(format: "%02d%02d%02d", (parts.year ?? 0) % 100, parts.month ?? 0, parts.day ?? 0)
+        let hour = String(format: "%02d", parts.hour ?? 0)
+        guard let schedule = try? await irisStops(path: "plan/\(eva)/\(day)/\(hour)", maxAge: Self.irisPlanMaxAge) else { return nil }
+        let candidates = schedule.compactMap { stop -> OpenBoardsEntry? in
+            guard let time = side == .arrival ? stop.arrival : stop.departure else { return nil }
+            return OpenBoardsEntry(category: stop.category, number: stop.number, lineName: stop.lineName,
+                                   event: OpenBoardsEvent(planned: time, cancelled: false), id: stop.id)
+        }
+        guard let id = Self.match(candidates, category: category, number: number, plannedTime: planned)?.id,
+              let changes = try? await irisStops(path: "fchg/\(eva)", maxAge: Self.boardMaxAge),
+              let stop = changes.first(where: { $0.id == id }) else { return nil }
+        var times: [Int: Date] = [:]
+        for message in stop.messages {
+            // The same code reported again counts from its latest report.
+            if let time = message.timestamp, time > (times[message.code] ?? .distantPast) { times[message.code] = time }
+        }
+        return times
+    }
+
+    /// IRIS's schedule changes little: asked again after half an hour.
+    static let irisPlanMaxAge: TimeInterval = 30 * 60
+
+    private func irisStops(path: String, maxAge: TimeInterval) async throws -> [IrisStop] {
+        let fetch: @Sendable () async throws -> [IrisStop] = {
+            var request = URLRequest(url: Self.timetablesURL.appending(path: path), timeoutInterval: self.http.timeout)
+            request.setValue("application/xml", forHTTPHeaderField: "Accept")
+            return IrisTimetableParser.parse(try await self.http.sendRaw(request, auth: self.auth))
+        }
+        // Only the app's real session shares the cache, as for the boards.
+        guard http.session === URLSession.shared else { return try await fetch() }
+        return try await Self.irisCache.value(for: path, maxAge: maxAge, fetch: fetch)
     }
 
     /// Big stations whose S-Bahn platforms DB lists as a station of their own, which station search (and so
@@ -640,7 +710,7 @@ enum OpenBoardsParser {
                                     actualPlatform: actualPlatform, cancelled: cancelled,
                                     messages: (item.messages ?? []).compactMap { codes[$0] }.map { OpenBoardsMessage(code: $0, timestamp: nil) })
         return OpenBoardsEntry(category: transport?.category, categoryInternal: transport?.categoryInternal, number: number,
-                               lineName: transport?.line?.name, event: event)
+                               lineName: transport?.line?.name, event: event, evaNumber: item.evaNumber)
     }
 
     private struct Response: Decodable {
@@ -649,6 +719,7 @@ enum OpenBoardsParser {
         var messages: Messages?
 
         struct Item: Decodable {
+            var evaNumber: String?
             var cancelled: Bool?
             var additional: Bool?
             var time: Date?
@@ -699,6 +770,74 @@ enum OpenBoardsParser {
                 }
                 return result
             }
+        }
+    }
+}
+
+/// A stop of DB's Timetables (IRIS) `plan` or `fchg`, read only for the times of a train's messages: `plan` names
+/// the train (category `c`, number `n`, line `l`) with its planned arrival and departure, `fchg` lists the stop
+/// (by the same `id`) with the messages DB reported for it.
+struct IrisStop: Sendable {
+    var id: String
+    var category: String?
+    var number: String?
+    var lineName: String?
+    var arrival: Date?
+    var departure: Date?
+    /// Delay reasons (`t="d"`) and quality notices (`t="q"`) that weren't taken back, with their `ts`.
+    var messages: [OpenBoardsMessage]
+}
+
+enum IrisTimetableParser {
+    static func parse(_ data: Data) -> [IrisStop] {
+        let delegate = Delegate()
+        let parser = XMLParser(data: data)
+        parser.delegate = delegate
+        parser.parse()
+        return delegate.stops
+    }
+
+    private final class Delegate: NSObject, XMLParserDelegate {
+        var stops: [IrisStop] = []
+        private var current: IrisStop?
+
+        func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String] = [:]) {
+            switch elementName {
+            case "s":
+                current = attributes["id"].map { IrisStop(id: $0, messages: []) }
+            case "tl":
+                current?.category = attributes["c"]
+                current?.number = attributes["n"]
+            case "ar":
+                current?.arrival = attributes["pt"].flatMap(Self.parseTime)
+                if current?.lineName == nil { current?.lineName = attributes["l"] }
+            case "dp":
+                current?.departure = attributes["pt"].flatMap(Self.parseTime)
+                if current?.lineName == nil { current?.lineName = attributes["l"] }
+            case "m":
+                guard current != nil, attributes["t"] == "d" || attributes["t"] == "q", attributes["del"] != "1",
+                      let code = attributes["c"].flatMap({ Int($0) }) else { break }
+                current?.messages.append(OpenBoardsMessage(code: code, timestamp: attributes["ts"].flatMap { Self.parseTime(String($0.prefix(10))) }))
+            default: break
+            }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName: String?) {
+            guard elementName == "s", let stop = current else { return }
+            current = nil
+            stops.append(stop)
+        }
+
+        /// "YYMMDDHHmm" in German local time.
+        private static func parseTime(_ string: String) -> Date? {
+            guard string.count == 10, string.allSatisfy(\.isNumber) else { return nil }
+            let digits = Array(string)
+            func pair(_ index: Int) -> Int? { Int(String(digits[index...index + 1])) }
+            guard let yy = pair(0), let mm = pair(2), let dd = pair(4), let hh = pair(6), let min = pair(8) else { return nil }
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = OpenBoardsClient.berlin
+            return calendar.date(from: DateComponents(year: 2000 + yy, month: mm, day: dd, hour: hh, minute: min))
         }
     }
 }

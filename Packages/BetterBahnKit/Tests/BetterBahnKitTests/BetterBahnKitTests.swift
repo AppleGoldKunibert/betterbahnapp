@@ -7171,13 +7171,13 @@ enum OpenBoardsJSON {
     static func item(_ side: BoardSide, _ category: String, _ number: Int, line: String? = nil, at planned: String,
                      live: String? = nil, type: String? = nil, platformSchedule: String? = nil, platform: String? = nil,
                      cancelled: Bool = false, additional: Bool = false, journeyCancelled: Bool = false,
-                     messages: [Int] = []) -> [String: Any] {
+                     messages: [Int] = [], eva: String = "8000000") -> [String: Any] {
         var transport: [String: Any] = ["category": category, "categoryInternal": category, "journeyNumber": number,
                                         "type": "REGIONAL_TRAIN", "journeyDescription": "\(category) \(number)"]
         if let line { transport["line"] = ["name": line] }
         var item: [String: Any] = [
             side == .arrival ? "arrivalId" : "departureId": "\(category)\(number)-\(planned)",
-            "evaNumber": "8000000", "journeyId": "\(category)\(number)", "timeSchedule": planned, "time": live ?? planned,
+            "evaNumber": eva, "journeyId": "\(category)\(number)", "timeSchedule": planned, "time": live ?? planned,
             "timeType": type ?? (live == nil ? "SCHEDULE" : "PREVIEW"), "cancelled": cancelled, "additional": additional,
             "messages": messages, "transport": transport, "journeyInfo": ["journeyCancelled": journeyCancelled],
         ]
@@ -8009,6 +8009,114 @@ private final class GesundbrunnenSearchProtocol: URLProtocol, @unchecked Sendabl
         json.removeValue(forKey: "messages")
         let leg = try JSONDecoder().decode(Leg.self, from: JSONSerialization.data(withJSONObject: json))
         #expect(leg.messages.isEmpty)
+    }
+}
+
+/// OpenBoards has no time for a message, DB's Timetables (IRIS) still has: the train's stop is found in its `plan`,
+/// the messages of that stop (by its id) in `fchg`. DB Navigator shows the time before the text.
+@Suite(.serialized) struct OpenBoardsMessageTimeTests {
+    let hamm = station("8000149", "Hamm(Westf)Hbf", 51.678, 7.808, source: .bahnDe)
+    let dortmund = station("8000080", "Dortmund Hbf", 51.518, 7.459, source: .bahnDe)
+    // 2027-01-15 08:00 UTC == 09:00 Europe/Berlin (CET).
+    let departure = Date(timeIntervalSince1970: 1_800_000_000)
+
+    var leg: Leg {
+        Leg(origin: hamm, destination: dortmund,
+            departure: TimeInfo(planned: departure, actual: nil), arrival: TimeInfo(planned: departure.addingTimeInterval(1800), actual: nil),
+            departurePlatform: nil, arrivalPlatform: nil, tripId: "ice571",
+            line: Line(name: "ICE 571", number: "571", product: .highSpeed, operatorName: nil),
+            direction: nil, isWalking: false, cancelled: false, stopovers: [], remarks: [], source: .transitous)
+    }
+
+    func realtime(irisFails: Bool = false, boardHasMessages: Bool = true) async -> OpenBoardsLegOverride? {
+        MessageTimeProtocol.irisFails.withLock { $0 = irisFails }
+        MessageTimeProtocol.boardHasMessages.withLock { $0 = boardHasMessages }
+        MessageTimeProtocol.irisRequests.withLock { $0 = [] }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MessageTimeProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        return await OpenBoardsClient(http: HTTPClient(session: session)).realtime(for: leg, now: departure)
+    }
+
+    @Test func messagesGetTheTimeIRISReportedThem() async throws {
+        let override = try #require(await realtime())
+
+        let byText = Dictionary(uniqueKeysWithValues: override.messages.map { ($0.text, $0) })
+        #expect(byText.count == 2)
+        // 08:50 and 08:12 Berlin time. The other train's 08:40 and the taken-back message don't count.
+        #expect(byText["Verzögerung beim Ein-/Ausstieg"]?.timestamp == departure.addingTimeInterval(-10 * 60))
+        #expect(byText["Verzögerung beim Ein-/Ausstieg"]?.kind == .delay)
+        #expect(byText["Keine behindertengerechte Einrichtung"]?.timestamp == departure.addingTimeInterval(-48 * 60))
+        #expect(MessageTimeProtocol.irisRequests.withLock { $0 }.sorted() == ["fchg/8000149", "plan/8000149/270115/09"])
+    }
+
+    @Test func messagesStayWithoutATimeWhenIRISDoesntAnswer() async throws {
+        let override = try #require(await realtime(irisFails: true))
+
+        #expect(override.messages.count == 2)
+        #expect(override.messages.allSatisfy { $0.timestamp == nil })
+        // The live time from OpenBoards is unaffected.
+        #expect(override.departure?.actual == departure.addingTimeInterval(7 * 60))
+    }
+
+    @Test func trainsWithoutMessagesNeverAskIRIS() async throws {
+        let override = try #require(await realtime(boardHasMessages: false))
+
+        #expect(override.messages.isEmpty)
+        #expect(MessageTimeProtocol.irisRequests.withLock { $0 }.isEmpty)
+    }
+
+    @Test func parsesTheStopsAndTheirMessages() {
+        let stops = IrisTimetableParser.parse(Data(MessageTimeProtocol.fchg.utf8))
+        #expect(stops.map(\.id) == ["other", "571-1"])
+        // Free texts (`t="f"`) and taken-back messages (`del="1"`) are left out.
+        #expect(stops[1].messages.map(\.code) == [32, 93])
+        #expect(stops[1].messages.first?.timestamp == Date(timeIntervalSince1970: 1_800_000_000 - 600))
+        let plan = IrisTimetableParser.parse(Data(MessageTimeProtocol.plan.utf8))
+        #expect(plan.first?.category == "ICE" && plan.first?.number == "571")
+        #expect(plan.first?.departure == Date(timeIntervalSince1970: 1_800_000_000))
+        #expect(plan.first?.arrival == nil)
+    }
+}
+
+private final class MessageTimeProtocol: OpenBoardsProtocol, @unchecked Sendable {
+    static let irisFails = Mutex(false)
+    static let boardHasMessages = Mutex(true)
+    static let irisRequests = Mutex<[String]>([])
+
+    static let plan = """
+    <timetable station='Hamm(Westf)Hbf'>
+      <s id="571-1"><tl c="ICE" n="571"/><dp pt="2701150900" pp="5"/></s>
+      <s id="other"><tl c="ICE" n="999"/><dp pt="2701150900" pp="6"/></s>
+    </timetable>
+    """
+    static let fchg = """
+    <timetable station='Hamm(Westf)Hbf' eva="8000149">
+      <s id="other" eva="8000149"><m id="a" t="d" c="32" ts="2701150840"/></s>
+      <s id="571-1" eva="8000149">
+        <m id="b" t="d" c="32" ts="2701150850"/>
+        <m id="c" t="f" c="2000" ts="2701150851"/>
+        <m id="d" t="d" c="43" ts="2701150855" del="1"/>
+        <dp ct="2701150907"><m id="e" t="q" c="93" ts="2701150812"/></dp>
+      </s>
+    </timetable>
+    """
+
+    override class func answer(_ side: BoardSide, evas: [String], url: URL) -> (Int, String) {
+        if let range = url.path.range(of: "/timetables/v1/") {
+            irisRequests.withLock { $0.append(String(url.path[range.upperBound...])) }
+            if irisFails.withLock({ $0 }) { return (503, "") }
+            if url.path.hasSuffix("plan/8000149/270115/09") { return (200, plan) }
+            if url.path.hasSuffix("fchg/8000149") { return (200, fchg) }
+            return (200, "<timetable></timetable>")
+        }
+        guard side == .departure, evas.contains("8000149") else { return super.answer(side, evas: evas, url: url) }
+        let withMessages = boardHasMessages.withLock { $0 }
+        return (200, OpenBoardsJSON.board(side, [
+            OpenBoardsJSON.item(.departure, "ICE", 571, at: "2027-01-15T09:00:00+01:00", live: "2027-01-15T09:07:00+01:00",
+                                platformSchedule: "5", messages: withMessages ? [1, 2] : [], eva: "8000149"),
+        ], causes: withMessages ? [1: "32"] : [:], qualities: withMessages ? [2: "93"] : [:]))
     }
 }
 

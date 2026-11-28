@@ -559,7 +559,9 @@ in `project.pbxproj`: new files join their target automatically.
   and cached 4 min. A board covers the station's transfer area, and `lowerLevels` are added to the EVAs; the
   train is found by category, number and planned time (`match`). `time` counts as live only when it differs from
   `timeSchedule` or `timeType` is `REAL`, a `platform` only when it differs from `platformSchedule` (no made-up "+0").
-  Delay reasons: `risCauseCodes`/`risQualityDeviations` of `messages`, the codes of `TrainMessageCodes`. No requests
+  Delay reasons: `risCauseCodes`/`risQualityDeviations` of `messages`, the codes of `TrainMessageCodes`. OpenBoards has
+  no time for them, so a train with messages also asks IRIS through the Worker's `/timetables/v1/` (`plan` for the stop's id,
+  `fchg` for its messages' `ts`, `messageTimes`); when IRIS doesn't answer they show without a time. No requests
   for trains over 4 h ago (`changesMemory`); without live data no
   `actual` (no "+0"). Boards: `applyingRealtime(to:at:)` after bahn.de/Transitous (nothing changes without a board).
   The free plan allows 10 requests/s. `infersOnTime` only within 2 h;
