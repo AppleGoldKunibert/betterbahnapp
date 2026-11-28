@@ -906,12 +906,12 @@ struct LegCard: View {
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 10) {
                                 occupancyButton
-                                TrainMessagesButton(messages: leg.messages)
+                                TrainMessagesButton(messages: leg.messages, remarks: leg.remarks)
                                 status
                             }
                             VStack(alignment: .trailing, spacing: 4) {
                                 HStack(spacing: 10) {
-                                    TrainMessagesButton(messages: leg.messages)
+                                    TrainMessagesButton(messages: leg.messages, remarks: leg.remarks)
                                     status
                                 }
                                 occupancyButton
@@ -1033,7 +1033,6 @@ struct LegCard: View {
                     LiftWarning(text: warning)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ForEach(leg.remarks, id: \.self) { RemarkRow(text: $0) }
 
                 if let reservation {
                     ReservationRow(reservation: reservation, request: BahnDeClient.formationRequest(for: leg))

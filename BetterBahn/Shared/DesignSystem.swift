@@ -912,15 +912,18 @@ struct RemarkRow: View {
 }
 
 /// Warning triangle for a train's current notes from DB (see `TrainMessage`): red when any of them is
-/// a delay reason, yellow for other notices. Tapping it lists them with the time DB reported each.
+/// a delay reason, yellow for other notices. Tapping it lists them with the time DB reported each, and
+/// DB's other notes on the train (`remarks`) in a section of their own.
 struct TrainMessagesButton: View {
     let messages: [TrainMessage]
+    var remarks: [String] = []
     @State private var showList = false
 
+    private var notes: [String] { messages.notes(remarks) }
     private var tint: Color { messages.containsDelayReason ? .heavyDelay : .slightDelay }
 
     var body: some View {
-        if !messages.isEmpty {
+        if !messages.isEmpty || !notes.isEmpty {
             Button {
                 showList = true
             } label: {
@@ -933,7 +936,7 @@ struct TrainMessagesButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel(messages.containsDelayReason ? "Verspätungsgründe" : "Hinweise zum Zug")
             .popover(isPresented: $showList) {
-                TrainMessageList(messages: messages)
+                TrainMessageList(messages: messages, notes: notes)
                     .presentationCompactAdaptation(.popover)
             }
         }
@@ -1016,6 +1019,9 @@ extension OccupancyLevel {
 
 struct TrainMessageList: View {
     let messages: [TrainMessage]
+    var notes: [String] = []
+    /// Folded while there are messages above it, open when it is all there is.
+    @State private var showNotes: Bool?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1031,6 +1037,32 @@ struct TrainMessageList: View {
                     Text(message.displayText)
                         .font(.caption)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !notes.isEmpty {
+                let expanded = showNotes ?? messages.isEmpty
+                Button {
+                    withAnimation(.snappy) { showNotes = !expanded }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Weitere Hinweise (\(notes.count))")
+                        Image(systemName: "chevron.down")
+                            .rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                if expanded {
+                    ForEach(notes, id: \.self) { note in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(.secondary)
+                            Text(note)
+                                .font(.caption)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
         }

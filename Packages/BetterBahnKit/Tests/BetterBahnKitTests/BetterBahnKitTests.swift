@@ -8950,3 +8950,11 @@ private final class NoNetworkProtocol: URLProtocol, @unchecked Sendable {
     override func startLoading() { client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet)) }
     override func stopLoading() {}
 }
+
+/// DB's other notes go next to the messages without repeating one of them.
+@Test func notesLeaveOutWhatAMessageAlreadySays() {
+    let messages = [TrainMessage(kind: .delay, text: "Reparatur an einer Weiche", timestamp: nil)]
+    #expect(messages.notes(["Reparatur an einer Weiche", "Prognose für BPAF ab +0.", "reparatur an einer weiche"])
+            == ["Prognose für BPAF ab +0.", "reparatur an einer weiche"])
+    #expect([TrainMessage]().notes(["Bordrestaurant"]) == ["Bordrestaurant"])
+}

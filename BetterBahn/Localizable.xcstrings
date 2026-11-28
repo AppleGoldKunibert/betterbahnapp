@@ -8998,6 +8998,16 @@
         }
       }
     },
+    "Weitere Hinweise (%lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More notes (%lld)"
+          }
+        }
+      }
+    },
     "Weitere Züge auf deiner Strecke" : {
       "localizations" : {
         "en" : {
