@@ -3297,6 +3297,17 @@ final class MockProvider: TransitProvider, @unchecked Sendable {
         #expect(alternatives.allSatisfy { $0.arrival.planned.timeIntervalSince($0.departure.planned) == 10 * 60 })
     }
 
+    /// Boarding and exit on a ring trip are the visits at the leg's own times, not the first ones.
+    @Test func ringLineBoardingAndExitVisits() throws {
+        let ring = trip("s41", "S 41", [stop(koeln, arr: nil, dep: 0), stop(berlin, arr: 30, dep: 31),
+                                        stop(koeln, arr: 60, dep: 61), stop(berlin, arr: 90, dep: nil)])
+        let board = try #require(ring.boardingIndex(at: koeln, departingAround: base.addingTimeInterval(61 * 60)))
+        #expect(board == 2)
+        #expect(ring.exitIndex(at: berlin, after: board, arrivingAround: base.addingTimeInterval(90 * 60)) == 3)
+        #expect(ring.exitIndex(at: berlin, after: 0, arrivingAround: base.addingTimeInterval(30 * 60)) == 1)
+        #expect(ring.boardingIndex(at: koeln, departingAround: nil) == 0)
+    }
+
     @Test func forceTrainByName() async throws {
         let (picker, _, _) = makePicker()
         let match = try await picker.journey(withTrain: "ice423", from: koeln, to: berlin, date: base)
