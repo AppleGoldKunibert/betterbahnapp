@@ -17,6 +17,37 @@ public extension Trip {
         return leg(fromIndex: startIndex, toIndex: endIndex)
     }
 
+    /// Like `leg(from:to:)`, but boards at the visit of `origin` whose planned departure is closest to
+    /// `departure` (the time on the departure board). Ring lines (S41/S42) run one trip for many laps,
+    /// so the first visit can be hours before the train that was asked for.
+    func leg(from origin: Station, to destination: Station, departingAround departure: Date) -> Leg? {
+        guard let startIndex = boardingIndex(at: origin, departingAround: departure),
+              let endIndex = stopovers[(startIndex + 1)...].firstIndex(where: { $0.station.isSamePlace(as: destination) })
+        else { return nil }
+        return leg(fromIndex: startIndex, toIndex: endIndex)
+    }
+
+    /// The visit of `origin` whose planned departure is closest to `departure`, or the first visit
+    /// without a time. On ring lines (S41/S42) the station comes up every lap.
+    func boardingIndex(at origin: Station, departingAround departure: Date?) -> Int? {
+        let visits = stopovers.indices.filter { stopovers[$0].station.isSamePlace(as: origin) }
+        guard let departure else { return visits.first }
+        func gap(_ index: Int) -> TimeInterval {
+            stopovers[index].departure.map { abs($0.planned.timeIntervalSince(departure)) } ?? .infinity
+        }
+        return visits.min { gap($0) < gap($1) }.flatMap { gap($0).isFinite ? $0 : nil } ?? visits.first
+    }
+
+    /// The visit of `station` after `boardingIndex` whose planned arrival is closest to `arrival`.
+    func exitIndex(at station: Station, after boardingIndex: Int, arrivingAround arrival: Date) -> Int? {
+        guard stopovers.indices.contains(boardingIndex) else { return nil }
+        let visits = stopovers.indices.dropFirst(boardingIndex + 1).filter { stopovers[$0].station.isSamePlace(as: station) }
+        func gap(_ index: Int) -> TimeInterval {
+            stopovers[index].arrival.map { abs($0.planned.timeIntervalSince(arrival)) } ?? .infinity
+        }
+        return visits.min { gap($0) < gap($1) }
+    }
+
     /// Builds a leg between two specific stops of this trip. Needed on ring lines (S41/S42), where
     /// the same station comes up more than once and picking it by station alone takes the wrong visit.
     func leg(fromIndex startIndex: Int, toIndex endIndex: Int) -> Leg? {
@@ -168,7 +199,7 @@ public struct TrainPicker: Sendable {
         let entries = try await departures
         let reaching = Set(((try? await arrivals) ?? []).map(\.tripId))
         let candidates = entries
-            .filter { $0.line.product.isTrain && $0.tripId != leg.tripId && !$0.cancelled }
+            .filter { $0.line.product.isTrain && !$0.cancelled && !Self.isSameRun($0, as: leg) }
             .filter { entry in notBefore.map { entry.time.best >= $0 } ?? true }
             .filter { ticketFilter?.isValid($0) ?? true }
             .sorted { Self.rank($0, like: leg, reaching: reaching) < Self.rank($1, like: leg, reaching: reaching) }
@@ -357,7 +388,7 @@ public struct TrainPicker: Sendable {
                 guard let entry = iterator.next() else { return false }
                 group.addTask {
                     guard let trip = try? await provider.trip(id: entry.tripId, source: entry.source) else { return nil }
-                    return trip.leg(from: origin, to: destination)
+                    return trip.leg(from: origin, to: destination, departingAround: entry.time.planned)
                 }
                 return true
             }
@@ -369,6 +400,15 @@ public struct TrainPicker: Sendable {
             }
             return results
         }
+    }
+
+    /// Whether the board entry is `leg`'s own train. A ring line's trip calls at the station every lap,
+    /// so only the lap leaving at the leg's time counts as the same train.
+    /// Board times of the leg's own train differ from its saved departure by less than this.
+    static let sameRunTolerance: TimeInterval = 5 * 60
+
+    static func isSameRun(_ entry: BoardEntry, as leg: Leg) -> Bool {
+        entry.tripId == leg.tripId && abs(entry.time.planned.timeIntervalSince(leg.departure.planned)) < sameRunTolerance
     }
 
     /// Lower is better: trains also arriving at the destination (`reaching`) first, then the same
