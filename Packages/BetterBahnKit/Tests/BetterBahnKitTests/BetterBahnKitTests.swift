@@ -3294,6 +3294,39 @@ final class MockProvider: TransitProvider, @unchecked Sendable {
         #expect(alternatives.map { $0.line?.name } == ["ICE 423"])
     }
 
+    /// Ring lines (S41) run one trip for many laps: the alternatives are the laps around the leg's time,
+    /// boarded at that lap's visit, not the trip's first call hours earlier.
+    @Test func ringLineAlternativesBoardTheLapOnTheBoard() async throws {
+        // Köln → Düsseldorf → Berlin → Köln … every 60 minutes, first lap at 03:00 (-480 min).
+        var stops: [Stopover] = []
+        for lap in 0..<12 {
+            let t = Double(-480 + lap * 60)
+            stops += [stop(koeln, arr: lap == 0 ? nil : t, dep: t), stop(duesseldorf, arr: t + 10, dep: t + 11),
+                      stop(berlin, arr: t + 30, dep: t + 31)]
+        }
+        let ring = trip("s41", "S 41", stops)
+        let primary = MockProvider(source: .bahnDe)
+        primary.boards = [-60.0, 0, 60, 120].map { boardEntry(ring, minutes: $0) }
+        primary.trips = ["s41": ring]
+        let picker = TrainPicker(provider: CombinedProvider(primary: primary, fallback: MockProvider(source: .transitous), bahnDe: nil))
+        let leg = try #require(ring.leg(from: koeln, to: duesseldorf, departingAround: base))
+        #expect(leg.departure.planned == base)
+        let alternatives = try await picker.alternatives(for: leg)
+        #expect(alternatives.map { $0.departure.planned.timeIntervalSince(base) / 60 } == [-60, 60, 120])
+        #expect(alternatives.allSatisfy { $0.arrival.planned.timeIntervalSince($0.departure.planned) == 10 * 60 })
+    }
+
+    /// Boarding and exit on a ring trip are the visits at the leg's own times, not the first ones.
+    @Test func ringLineBoardingAndExitVisits() throws {
+        let ring = trip("s41", "S 41", [stop(koeln, arr: nil, dep: 0), stop(berlin, arr: 30, dep: 31),
+                                        stop(koeln, arr: 60, dep: 61), stop(berlin, arr: 90, dep: nil)])
+        let board = try #require(ring.boardingIndex(at: koeln, departingAround: base.addingTimeInterval(61 * 60)))
+        #expect(board == 2)
+        #expect(ring.exitIndex(at: berlin, after: board, arrivingAround: base.addingTimeInterval(90 * 60)) == 3)
+        #expect(ring.exitIndex(at: berlin, after: 0, arrivingAround: base.addingTimeInterval(30 * 60)) == 1)
+        #expect(ring.boardingIndex(at: koeln, departingAround: nil) == 0)
+    }
+
     @Test func forceTrainByName() async throws {
         let (picker, _, _) = makePicker()
         let match = try await picker.journey(withTrain: "ice423", from: koeln, to: berlin, date: base)
