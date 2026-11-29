@@ -195,10 +195,11 @@ public extension JourneyReplanner {
     /// Only stops *after* `boarding` that the train hasn't called at yet are considered – a station
     /// the traveller has already left can't be routed from. When a new destination lies behind the
     /// planned exit, this is what finds the earlier stop to leave at instead of riding on and
-    /// coming back.
-    func exitOptions(on trip: Trip, boardingAt boarding: Station, notBefore now: Date,
+    /// coming back. With `departure`, boarding is at the visit of `boarding` leaving closest to it
+    /// (ring lines call there every lap).
+    func exitOptions(on trip: Trip, boardingAt boarding: Station, departingAround departure: Date? = nil, notBefore now: Date,
                      options: ReplanOptions, maxCandidates: Int = 6, limit: Int = 3) async -> [ExitOption] {
-        guard let boardIndex = trip.stopovers.firstIndex(where: { $0.station.isSamePlace(as: boarding) }) else { return [] }
+        guard let boardIndex = trip.boardingIndex(at: boarding, departingAround: departure) else { return [] }
         var rest = trip.stopovers[(boardIndex + 1)...].filter { stop in
             guard let arrival = stop.arrival, !stop.arrivalCancelled, stop.access.allowsAlighting else { return false }
             return arrival.best >= now
@@ -227,7 +228,7 @@ public extension JourneyReplanner {
             var results: [ExitOption] = []
             func addNext() -> Bool {
                 guard let stop = iterator.next() else { return false }
-                group.addTask { await planner.option(for: stop, on: trip, boardingAt: boarding, options: options) }
+                group.addTask { await planner.option(for: stop, on: trip, boardingAt: boardIndex, options: options) }
                 return true
             }
             // At most 4 parallel searches, like the other planners, to stay within API rate limits.
@@ -241,9 +242,10 @@ public extension JourneyReplanner {
         return Array(found.sorted { $0.arrival < $1.arrival }.prefix(limit))
     }
 
-    private func option(for stop: Stopover, on trip: Trip, boardingAt boarding: Station,
+    private func option(for stop: Stopover, on trip: Trip, boardingAt boardIndex: Int,
                         options: ReplanOptions) async -> ExitOption? {
-        guard let ride = trip.leg(from: boarding, to: stop.station) else { return nil }
+        guard let exitIndex = trip.stopovers.indices.dropFirst(boardIndex + 1).first(where: { trip.stopovers[$0].id == stop.id }),
+              let ride = trip.leg(fromIndex: boardIndex, toIndex: exitIndex) else { return nil }
         if stop.station.isSamePlace(as: options.destination) {
             return ExitOption(exit: stop, ride: ride, continuation: nil, arrival: ride.arrival.best)
         }
