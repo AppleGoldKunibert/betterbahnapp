@@ -445,7 +445,6 @@ struct TripContent: View {
                 }
             }
 
-            ForEach(trip.remarks, id: \.self) { RemarkRow(text: $0) }
         }
         // Without a planned departure the day's start, which doesn't change every minute like `.now`.
         .trainTurnaround(line: trip.line, date: trip.stopovers.first?.departure?.planned ?? Calendar.current.startOfDay(for: .now),
@@ -505,7 +504,7 @@ struct TripContent: View {
     private var headerButtons: some View {
         HStack(spacing: 8) {
             OccupancyButton(forecast: occupancy, travelClass: model.settings.travelClass)
-            TrainMessagesButton(messages: trip.messages)
+            TrainMessagesButton(messages: trip.messages, remarks: trip.remarks)
         }
     }
 

@@ -42,6 +42,12 @@ public struct TrainMessage: Codable, Sendable, Hashable, Identifiable {
 
 public extension Collection<TrainMessage> {
     var containsDelayReason: Bool { contains { $0.kind == .delay } }
+
+    /// A train's other notes from DB (`Leg.remarks`) that don't just repeat one of these messages word for word.
+    func notes(_ remarks: [String]) -> [String] {
+        let shown = Set(flatMap { [$0.text, $0.displayText] })
+        return remarks.filter { !shown.contains($0) }
+    }
 }
 
 /// Texts for the numeric message codes in DB's IRIS feed (the same list DB Navigator
