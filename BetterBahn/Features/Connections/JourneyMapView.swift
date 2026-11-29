@@ -14,10 +14,12 @@ struct JourneyMapView: View {
     /// Moves the trains between fixes and shows the other trains around (#505).
     @State private var layer = LiveTrainsLayer()
     @State private var tappedTrain: LiveTrainTripRequest?
+    /// Track geometry looked up for legs that came without one, by leg ID.
+    @State private var tracks: [String: [Coordinate]] = [:]
 
     var body: some View {
         NavigationStack {
-            JourneyMap(journey: journey, version: mapVersion, trains: trains, shownTrains: layer.ownCoordinates,
+            JourneyMap(journey: journey, version: mapVersion, tracks: tracks, trains: trains, shownTrains: layer.ownCoordinates,
                        trainSpeeds: layer.ownSpeeds,
                        otherTrains: layer.markers, markerGlide: layer.glide, onRegionChange: { layer.setVisible($0, model: model) },
                        onTrainTap: { tappedTrain = LiveTrainTripRequest(opening: $0) },
@@ -42,9 +44,19 @@ struct JourneyMapView: View {
                 })
             }
         }
+        .task(id: journey) { await loadTracks() }
         .task { await layer.run(model: model) }
         .sheet(item: $selectedTransfer) { transfer in
             TransferDetailsSheet(transfer: transfer)
+        }
+    }
+}
+
+extension JourneyMapView {
+    /// bahn.de sends no track shapes, so those legs would otherwise cross the map in straight lines.
+    private func loadTracks() async {
+        for leg in journey.transitLegs where !RouteGeometryService.followsTracks(leg.geometry ?? []) {
+            if let track = await model.geometry(for: leg) { tracks[leg.id] = track }
         }
     }
 }
@@ -145,6 +157,8 @@ private func extractTransferPoints(from journey: Journey) -> [TransferPoint] {
 struct JourneyMap: UIViewRepresentable {
     let journey: Journey
     let version: Int
+    /// Track geometry looked up for legs that came without one, by leg ID.
+    var tracks: [String: [Coordinate]] = [:]
     /// Running trains of the journey (from bahn.jetzt), shown as train markers.
     var trains: [LiveTrainPosition] = []
     /// Where those trains are drawn this second, by name (they run on between fixes).
@@ -185,9 +199,13 @@ struct JourneyMap: UIViewRepresentable {
 
         // Route and markers only when the journey changed, so the periodic train refresh doesn't
         // redraw everything and zoom back out.
-        guard coordinator.renderedJourney != journey || coordinator.renderedVersion != version else { return }
+        guard coordinator.renderedJourney != journey || coordinator.renderedVersion != version
+                || coordinator.renderedTracks != tracks else { return }
+        // A track arriving later only swaps the line; the view stays where the user moved it.
+        let zoom = coordinator.renderedJourney != journey || coordinator.renderedVersion != version
         coordinator.renderedJourney = journey
         coordinator.renderedVersion = version
+        coordinator.renderedTracks = tracks
 
         map.removeOverlays(map.overlays.filter { $0 is MKPolyline })
         map.removeAnnotations(map.annotations.filter { $0 is JourneyMarkerAnnotation })
@@ -195,20 +213,10 @@ struct JourneyMap: UIViewRepresentable {
         var bounds = MKMapRect.null
 
         for leg in journey.legs where !leg.isWalking {
-            let coordinates: [CLLocationCoordinate2D]
-
-            if let geometry = leg.geometry, !geometry.isEmpty {
-                coordinates = geometry.map { coord in
-                    CLLocationCoordinate2D(latitude: coord.latitude, longitude: coord.longitude)
-                }
-            } else if let originCoord = leg.origin.coordinate, let destCoord = leg.destination.coordinate {
-                coordinates = [
-                    CLLocationCoordinate2D(latitude: originCoord.latitude, longitude: originCoord.longitude),
-                    CLLocationCoordinate2D(latitude: destCoord.latitude, longitude: destCoord.longitude)
-                ]
-            } else {
-                continue
+            let coordinates = RouteGeometryService.drawnPath(of: leg, track: tracks[leg.id]).map {
+                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
             }
+            guard coordinates.count > 1 else { continue }
 
             let polyline = MKPolyline(coordinates: coordinates, count: coordinates.count)
             map.addOverlay(polyline, level: .aboveLabels)
@@ -225,7 +233,7 @@ struct JourneyMap: UIViewRepresentable {
             bounds = bounds.union(rect)
         }
 
-        if !bounds.isNull {
+        if zoom, !bounds.isNull {
             map.setVisibleMapRect(bounds, edgePadding: UIEdgeInsets(top: 60, left: 20, bottom: 60, right: 20), animated: true)
         }
     }
@@ -236,6 +244,7 @@ struct JourneyMap: UIViewRepresentable {
         var onMarkerTap: ((TransferPoint) -> Void)?
         var renderedJourney: Journey?
         var renderedVersion = -1
+        var renderedTracks: [String: [Coordinate]] = [:]
         var onRegionChange: (MKCoordinateRegion) -> Void = { _ in }
         var onTrainTap: (LiveTrainOpening) -> Void = { _ in }
         let otherTrains = OtherTrainsAnnotator()
