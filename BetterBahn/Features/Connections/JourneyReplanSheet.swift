@@ -116,7 +116,13 @@ struct JourneyReplanSheet: View {
     private var shownTrip: Trip? {
         guard let base = trip ?? legTrip else { return nil }
         guard let manualStop else { return base }
-        return base.inserting(manualStop: manualStop, boardingAt: leg.origin) ?? base
+        return base.inserting(manualStop: manualStop, boardingAt: leg.origin, departingAround: leg.departure.planned) ?? base
+    }
+
+    /// Where the leg is boarded in `trip`: the visit leaving at the leg's time, since ring lines
+    /// (S41/S42) call at a station every lap.
+    private func boardingIndex(in trip: Trip) -> Int? {
+        trip.boardingIndex(at: leg.origin, departingAround: leg.departure.planned)
     }
 
     /// Stand-in built from the leg's own stops, so the exit can be picked before (or without) the
@@ -136,7 +142,10 @@ struct JourneyReplanSheet: View {
     /// The ride as it would be with the new exit.
     private var exitLeg: Leg? {
         guard exitChanged else { return leg }
-        return shownTrip?.leg(from: leg.origin, to: exitStation)
+        guard let trip = shownTrip, let board = boardingIndex(in: trip),
+              let exit = trip.stopovers.indices.dropFirst(board + 1).first(where: { trip.stopovers[$0].id == exitID })
+                  ?? trip.exitIndex(at: exitStation, after: board, arrivingAround: exitArrival) else { return nil }
+        return trip.leg(fromIndex: board, toIndex: exit)
     }
 
     private var target: Station { destination ?? finalDestination }
@@ -949,10 +958,10 @@ struct JourneyReplanSheet: View {
     private func addManualStop(_ station: Station, time: Date) {
         let stop = Stopover.manual(at: station, time: time)
         guard let base = trip ?? legTrip else { return }
-        if base.inserting(manualStop: stop, boardingAt: leg.origin) != nil {
+        if base.inserting(manualStop: stop, boardingAt: leg.origin, departingAround: leg.departure.planned) != nil {
             manualStop = stop
             exitID = stop.id
-        } else if let boarding = base.stopovers.firstIndex(where: { $0.station.isSamePlace(as: leg.origin) }),
+        } else if let boarding = boardingIndex(in: base),
                   let existing = base.stopovers[(boarding + 1)...].first(where: { $0.station.isSamePlace(as: station) }) {
             manualStop = nil
             exitID = existing.id
@@ -1017,9 +1026,11 @@ struct JourneyReplanSheet: View {
     /// Picks the boarding and exit stop of the current plan in `trip`'s stop list.
     private func seedStops(in trip: Trip?) {
         guard let trip else { return }
-        boardingID = trip.stopovers.first { $0.station.isSamePlace(as: leg.origin) }?.id
+        guard let board = boardingIndex(in: trip) else { return }
+        boardingID = trip.stopovers[board].id
         if exitID == nil || !trip.stopovers.contains(where: { $0.id == exitID }) {
-            exitID = trip.stopovers.last { $0.station.isSamePlace(as: leg.destination) }?.id
+            exitID = trip.exitIndex(at: leg.destination, after: board, arrivingAround: leg.arrival.planned)
+                .map { trip.stopovers[$0].id }
         }
     }
 
@@ -1033,10 +1044,16 @@ struct JourneyReplanSheet: View {
             }
             // The full trip has different stop IDs than the leg's own stops – re-seed against it.
             let keptExit = exitStation
+            let keptArrival = exitStop?.arrival?.planned ?? leg.arrival.planned
             trip = fresh
             // Through `shownTrip`, so a stop added by hand meanwhile stays the exit.
-            boardingID = shownTrip?.stopovers.first { $0.station.isSamePlace(as: leg.origin) }?.id
-            exitID = shownTrip?.stopovers.last { $0.station.isSamePlace(as: keptExit) }?.id
+            if let shown = shownTrip, let board = boardingIndex(in: shown) {
+                boardingID = shown.stopovers[board].id
+                exitID = shown.exitIndex(at: keptExit, after: board, arrivingAround: keptArrival).map { shown.stopovers[$0].id }
+            } else {
+                boardingID = nil
+                exitID = nil
+            }
             tripError = nil
         } catch is CancellationError {
         } catch {
@@ -1098,7 +1115,7 @@ struct JourneyReplanSheet: View {
                                     products: products, maxTransfers: maxTransfers,
                                     minTransferMinutes: minTransferMinutes)
         let found = await model.journeyReplanner.exitOptions(
-            on: trip, boardingAt: leg.origin, notBefore: .now, options: options)
+            on: trip, boardingAt: leg.origin, departingAround: leg.departure.planned, notBefore: .now, options: options)
         guard let best = found.first(where: { !$0.exit.station.isSamePlace(as: exitStation) }) else { return }
         // With results of their own, only a noticeably earlier arrival is worth interrupting for.
         if let mine = results.compactMap({ $0.arrival?.best }).min(),

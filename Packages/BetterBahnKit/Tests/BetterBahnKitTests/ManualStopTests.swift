@@ -40,6 +40,14 @@ import Testing
         #expect(late.stopovers.map(\.station.name) == ["A", "B", "C", "X"])
     }
 
+    /// On a ring line the stop goes into the lap that was boarded.
+    @Test func ringLineInsertsIntoTheBoardedLap() throws {
+        let base = trip([stop("A", at: 0), stop("B", at: 30), stop("A", at: 60), stop("B", at: 90)])
+        let updated = try #require(base.inserting(manualStop: manual("X", at: 20), boardingAt: station("A", "A"),
+                                                  departingAround: start.addingTimeInterval(60 * 60)))
+        #expect(updated.stopovers.map(\.station.name) == ["A", "B", "A", "X", "B"])
+    }
+
     @Test func replacesAnEarlierManualStop() throws {
         let base = trip([stop("A", at: 0), stop("B", at: 30), stop("C", at: 60)])
         let first = try #require(base.inserting(manualStop: manual("X", at: 10), boardingAt: station("A", "A")))
