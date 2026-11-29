@@ -17,6 +17,19 @@ public extension Trip {
         return leg(fromIndex: startIndex, toIndex: endIndex)
     }
 
+    /// Like `leg(from:to:)`, but boards at the visit of `origin` whose planned departure is closest to
+    /// `departure` (the time on the departure board). Ring lines (S41/S42) run one trip for many laps,
+    /// so the first visit can be hours before the train that was asked for.
+    func leg(from origin: Station, to destination: Station, departingAround departure: Date) -> Leg? {
+        let visits = stopovers.indices.filter { stopovers[$0].station.isSamePlace(as: origin) && stopovers[$0].departure != nil }
+        guard let startIndex = visits.min(by: {
+            abs(stopovers[$0].departure!.planned.timeIntervalSince(departure))
+                < abs(stopovers[$1].departure!.planned.timeIntervalSince(departure))
+        }), let endIndex = stopovers[(startIndex + 1)...].firstIndex(where: { $0.station.isSamePlace(as: destination) })
+        else { return nil }
+        return leg(fromIndex: startIndex, toIndex: endIndex)
+    }
+
     /// Builds a leg between two specific stops of this trip. Needed on ring lines (S41/S42), where
     /// the same station comes up more than once and picking it by station alone takes the wrong visit.
     func leg(fromIndex startIndex: Int, toIndex endIndex: Int) -> Leg? {
@@ -168,7 +181,7 @@ public struct TrainPicker: Sendable {
         let entries = try await departures
         let reaching = Set(((try? await arrivals) ?? []).map(\.tripId))
         let candidates = entries
-            .filter { $0.line.product.isTrain && $0.tripId != leg.tripId && !$0.cancelled }
+            .filter { $0.line.product.isTrain && !$0.cancelled && !Self.isSameRun($0, as: leg) }
             .filter { entry in notBefore.map { entry.time.best >= $0 } ?? true }
             .filter { ticketFilter?.isValid($0) ?? true }
             .sorted { Self.rank($0, like: leg, reaching: reaching) < Self.rank($1, like: leg, reaching: reaching) }
@@ -357,7 +370,7 @@ public struct TrainPicker: Sendable {
                 guard let entry = iterator.next() else { return false }
                 group.addTask {
                     guard let trip = try? await provider.trip(id: entry.tripId, source: entry.source) else { return nil }
-                    return trip.leg(from: origin, to: destination)
+                    return trip.leg(from: origin, to: destination, departingAround: entry.time.planned)
                 }
                 return true
             }
@@ -369,6 +382,12 @@ public struct TrainPicker: Sendable {
             }
             return results
         }
+    }
+
+    /// Whether the board entry is `leg`'s own train. A ring line's trip calls at the station every lap,
+    /// so only the lap leaving at the leg's time counts as the same train.
+    static func isSameRun(_ entry: BoardEntry, as leg: Leg) -> Bool {
+        entry.tripId == leg.tripId && abs(entry.time.planned.timeIntervalSince(leg.departure.planned)) < 5 * 60
     }
 
     /// Lower is better: trains also arriving at the destination (`reaching`) first, then the same
