@@ -9,6 +9,25 @@ public extension Leg {
 }
 
 public extension Trip {
+    /// Index of the stop that is `station`. `isSamePlace` also takes a neighbouring stop within 400 m
+    /// (two bus stops a block apart), so a stop with the same ID, EVA number or name wins over one that is
+    /// only nearby, and among those the closest. Several equally good (ring lines): the first, or the last
+    /// with `last`.
+    func stopoverIndex(of station: Station, last: Bool = false) -> Int? {
+        let candidates = stopovers.indices.filter { stopovers[$0].station.isSamePlace(as: station) }
+        guard !candidates.isEmpty else { return nil }
+        func rank(_ index: Int) -> (Int, Double) {
+            let stop = stopovers[index].station
+            let exact = (stop.source == station.source && stop.id == station.id)
+                || (stop.evaNumber != nil && stop.evaNumber == station.evaNumber)
+                || Station.normalize(stop.name) == Station.normalize(station.name)
+            let distance = stop.coordinate.flatMap { a in station.coordinate.map { a.distance(to: $0) } } ?? .infinity
+            return (exact ? 0 : 1, distance)
+        }
+        let ordered = last ? candidates.reversed() : candidates
+        return ordered.min { rank($0) < rank($1) }
+    }
+
     /// Builds a leg riding this trip from `origin` to `destination`, if both are served in that order.
     func leg(from origin: Station, to destination: Station) -> Leg? {
         guard let startIndex = stopovers.firstIndex(where: { $0.station.isSamePlace(as: origin) }),

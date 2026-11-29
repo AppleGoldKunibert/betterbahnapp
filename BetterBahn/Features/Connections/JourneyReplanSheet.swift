@@ -131,12 +131,22 @@ struct JourneyReplanSheet: View {
     private var exitStop: Stopover? { shownTrip?.stopovers.first { $0.id == exitID } }
     private var exitStation: Station { exitStop?.station ?? leg.destination }
     private var exitArrival: Date { exitStop?.arrival?.best ?? leg.arrival.best }
-    private var exitChanged: Bool { !exitStation.isSamePlace(as: leg.destination) }
+    /// Compared by stop, not by place: the next stop can be a bus stop just 300 m on.
+    private var exitChanged: Bool {
+        guard let shownTrip, let exitIndex, let planned = shownTrip.stopoverIndex(of: leg.destination, last: true)
+        else { return !exitStation.isSamePlace(as: leg.destination) }
+        return exitIndex != planned
+    }
+
+    private var exitIndex: Int? { shownTrip?.stopovers.firstIndex { $0.id == exitID } }
 
     /// The ride as it would be with the new exit.
     private var exitLeg: Leg? {
         guard exitChanged else { return leg }
-        return shownTrip?.leg(from: leg.origin, to: exitStation)
+        guard let shownTrip, let exitIndex,
+              let boarding = shownTrip.stopovers.firstIndex(where: { $0.id == boardingID })
+                ?? shownTrip.stopoverIndex(of: leg.origin) else { return nil }
+        return shownTrip.leg(fromIndex: boarding, toIndex: exitIndex)
     }
 
     private var target: Station { destination ?? finalDestination }
@@ -1017,9 +1027,9 @@ struct JourneyReplanSheet: View {
     /// Picks the boarding and exit stop of the current plan in `trip`'s stop list.
     private func seedStops(in trip: Trip?) {
         guard let trip else { return }
-        boardingID = trip.stopovers.first { $0.station.isSamePlace(as: leg.origin) }?.id
+        boardingID = trip.stopoverIndex(of: leg.origin).map { trip.stopovers[$0].id }
         if exitID == nil || !trip.stopovers.contains(where: { $0.id == exitID }) {
-            exitID = trip.stopovers.last { $0.station.isSamePlace(as: leg.destination) }?.id
+            exitID = trip.stopoverIndex(of: leg.destination, last: true).map { trip.stopovers[$0].id }
         }
     }
 
@@ -1035,8 +1045,8 @@ struct JourneyReplanSheet: View {
             let keptExit = exitStation
             trip = fresh
             // Through `shownTrip`, so a stop added by hand meanwhile stays the exit.
-            boardingID = shownTrip?.stopovers.first { $0.station.isSamePlace(as: leg.origin) }?.id
-            exitID = shownTrip?.stopovers.last { $0.station.isSamePlace(as: keptExit) }?.id
+            boardingID = shownTrip.flatMap { trip in trip.stopoverIndex(of: leg.origin).map { trip.stopovers[$0].id } }
+            exitID = shownTrip.flatMap { trip in trip.stopoverIndex(of: keptExit, last: true).map { trip.stopovers[$0].id } }
             tripError = nil
         } catch is CancellationError {
         } catch {
