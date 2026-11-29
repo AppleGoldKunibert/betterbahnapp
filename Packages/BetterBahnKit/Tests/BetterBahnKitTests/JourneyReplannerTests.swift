@@ -215,6 +215,24 @@ import Testing
         #expect(options.map(\.exit.station.name) == ["Stop D"])
     }
 
+    /// Ring lines (S41) call at every stop each lap: the exits start from the lap the traveller boarded,
+    /// not the trip's first call at the station.
+    @Test func ringLineExitsStartAtTheBoardedLap() async throws {
+        let ring = Trip(id: "s41", line: Line(name: "S 41", number: "41", product: .suburban, operatorName: nil),
+                        direction: nil,
+                        stopovers: [stop(a, arr: nil, dep: 0), stop(c, arr: 60, dep: 61), stop(d, arr: 120, dep: 121),
+                                    stop(a, arr: 180, dep: 181), stop(c, arr: 240, dep: 241), stop(d, arr: 300, dep: nil)],
+                        cancelled: false, remarks: [], source: .bahnDe)
+        let replanner = JourneyReplanner(provider: RoutingMockProvider())
+
+        let options = await replanner.exitOptions(on: ring, boardingAt: a, departingAround: base.addingTimeInterval(181 * 60),
+                                                  notBefore: base, options: ReplanOptions(destination: c))
+
+        let best = try #require(options.first)
+        #expect(best.ride.departure.planned == base.addingTimeInterval(181 * 60))
+        #expect(best.ride.arrival.planned == base.addingTimeInterval(240 * 60))
+    }
+
     /// An exit that already is the goal needs no onward connection.
     @Test func exitAtTheGoalItselfNeedsNoContinuation() async throws {
         let mock = RoutingMockProvider()

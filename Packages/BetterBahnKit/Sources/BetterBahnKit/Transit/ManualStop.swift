@@ -15,9 +15,12 @@ public extension Trip {
     /// The trip with `stop` placed among its stops by time: before the first stop after boarding at
     /// `origin` that the train reaches later (live times where known), or at the end. A manual stop
     /// added before is replaced. `nil` if `origin` isn't on the trip or `stop` is a stop it already has.
-    func inserting(manualStop stop: Stopover, boardingAt origin: Station) -> Trip? {
+    /// With `departure`, boarding is at the visit of `origin` leaving closest to it (ring lines call there every lap).
+    func inserting(manualStop stop: Stopover, boardingAt origin: Station, departingAround departure: Date? = nil) -> Trip? {
         var stops = stopovers.filter { !$0.isManual }
-        guard let boarding = stops.firstIndex(where: { $0.station.isSamePlace(as: origin) }),
+        var base = self
+        base.stopovers = stops
+        guard let boarding = base.boardingIndex(at: origin, departingAround: departure),
               !stops[(boarding + 1)...].contains(where: { $0.station.isSamePlace(as: stop.station) }) else { return nil }
         let time = stop.arrival?.best ?? stop.departure?.best ?? .distantFuture
         let index = stops[(boarding + 1)...].firstIndex { other in
