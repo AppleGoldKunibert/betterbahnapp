@@ -199,7 +199,7 @@ public struct TrainPicker: Sendable {
         let entries = try await departures
         let reaching = Set(((try? await arrivals) ?? []).map(\.tripId))
         let candidates = entries
-            .filter { $0.line.product.isTrain && !$0.cancelled && !Self.isSameRun($0, as: leg) }
+            .filter { Self.isCandidate($0.line, for: leg) && !$0.cancelled && !Self.isSameRun($0, as: leg) }
             .filter { entry in notBefore.map { entry.time.best >= $0 } ?? true }
             .filter { ticketFilter?.isValid($0) ?? true }
             .sorted { Self.rank($0, like: leg, reaching: reaching) < Self.rank($1, like: leg, reaching: reaching) }
@@ -400,6 +400,12 @@ public struct TrainPicker: Sendable {
             }
             return results
         }
+    }
+
+    /// Whether a departure can stand in for `leg`: any train, or one of the leg's own kind, so a U-Bahn,
+    /// tram or bus ride gets the next ones of its kind too (the board's buses stay out of a train's list).
+    static func isCandidate(_ line: Line, for leg: Leg) -> Bool {
+        line.product.isTrain || line.product == leg.line?.product
     }
 
     /// Whether the board entry is `leg`'s own train. A ring line's trip calls at the station every lap,
