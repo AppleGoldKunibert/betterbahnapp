@@ -3275,6 +3275,27 @@ final class MockProvider: TransitProvider, @unchecked Sendable {
         #expect(alternatives.map { $0.line?.name } == ["ICE 423"])
     }
 
+    /// A U-Bahn ride gets the next U-Bahns as alternatives, not "Keine anderen Züge"; a train's list
+    /// still leaves the station's buses out.
+    @Test func subwayRideGetsOtherSubways() async throws {
+        func subway(_ id: String, at minutes: Double) -> Trip {
+            Trip(id: id, line: Line(name: "U2", number: "2", product: .subway, operatorName: "BVG"), direction: "Ruhleben",
+                 stopovers: [stop(koeln, arr: nil, dep: minutes), stop(berlin, arr: minutes + 20, dep: nil)],
+                 cancelled: false, remarks: [], source: .bahnDe)
+        }
+        let runs = [subway("u1", at: 0), subway("u2", at: 5), subway("u3", at: 10)]
+        let primary = MockProvider(source: .bahnDe)
+        primary.boards = runs.enumerated().map { boardEntry($1, minutes: Double($0 * 5)) }
+        primary.trips = Dictionary(uniqueKeysWithValues: runs.map { ($0.id, $0) })
+        let picker = TrainPicker(provider: CombinedProvider(primary: primary, fallback: MockProvider(source: .transitous), bahnDe: nil))
+        let leg = try #require(runs[0].leg(from: koeln, to: berlin))
+        #expect(try await picker.alternatives(for: leg).map(\.tripId) == ["u2", "u3"])
+
+        let (_, fast, _) = makePicker()
+        let train = try #require(fast.leg(from: koeln, to: berlin))
+        #expect(!TrainPicker.isCandidate(runs[1].line!, for: train))
+    }
+
     /// Ring lines (S41) run one trip for many laps: the alternatives are the laps around the leg's time,
     /// boarded at that lap's visit, not the trip's first call hours earlier.
     @Test func ringLineAlternativesBoardTheLapOnTheBoard() async throws {
