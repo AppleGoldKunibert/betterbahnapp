@@ -323,7 +323,7 @@ extension CoachAdvice {
             let station = leg.destination.displayName
             let stationEVA = leg.destination.evaNumber ?? StationNames.evaNumber(for: leg.destination)
             if let next {
-                let minutes = Int((next.departure.best.timeIntervalSince(leg.arrival.best) / 60).rounded())
+                let minutes = leg.transferMinutes(to: next)
                 guard minutes > 0, next.origin.isSamePlace(as: leg.destination),
                       let arrival = await arrival(of: leg, now: now, stops: stops) else { continue }
                 // A longer transfer leaves time to find the connecting train: only the way off the platform.

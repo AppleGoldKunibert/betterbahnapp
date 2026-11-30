@@ -727,9 +727,7 @@ struct TransferRow: View {
     var liftWarnings: [String] = []
     @Environment(\.appDesign) private var design
 
-    private var minutes: Int {
-        Int((to.departure.best.timeIntervalSince(from.arrival.best) / 60).rounded())
-    }
+    private var minutes: Int { from.transferMinutes(to: to) }
     /// The connecting train waits for this one: the transfer works, however late the arrival looks.
     private var held: Bool { disposition == .waiting && !isPast }
     private var broken: Bool { minutes < 0 && !isPast && !held }

@@ -67,22 +67,18 @@ public extension Journey {
             if soon(leg.departure.best),
                let new = leg.departurePlatform?.best, let before = old.departurePlatform?.best,
                PlatformInfo.isDifferentTrack(before, new) {
-                let transfer = index > 0 ? Self.minutes(from: legs[index - 1].arrival.best, to: leg.departure.best) : nil
+                let transfer = index > 0 ? legs[index - 1].transferMinutes(to: leg) : nil
                 changes.append(PlatformChange(kind: .departure, line: line, station: leg.origin.displayName,
                                               oldPlatform: before, newPlatform: new, transferMinutes: transfer, legID: leg.id))
             }
             if soon(leg.arrival.best),
                let new = leg.arrivalPlatform?.best, let before = old.arrivalPlatform?.best,
                PlatformInfo.isDifferentTrack(before, new) {
-                let transfer = index + 1 < legs.count ? Self.minutes(from: leg.arrival.best, to: legs[index + 1].departure.best) : nil
+                let transfer = index + 1 < legs.count ? leg.transferMinutes(to: legs[index + 1]) : nil
                 changes.append(PlatformChange(kind: .arrival, line: line, station: leg.destination.displayName,
                                               oldPlatform: before, newPlatform: new, transferMinutes: transfer, legID: leg.id))
             }
         }
         return changes
-    }
-
-    private static func minutes(from start: Date, to end: Date) -> Int {
-        Int((end.timeIntervalSince(start) / 60).rounded(.down))
     }
 }

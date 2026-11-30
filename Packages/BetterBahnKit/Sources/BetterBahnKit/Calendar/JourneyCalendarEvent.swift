@@ -42,7 +42,7 @@ public struct JourneyCalendarEvent: Sendable, Hashable {
         }
         var lines = [Self.train(first, from: origin) + seat(first)]
         for (previous, next) in zip(trains, trains.dropFirst()) {
-            let minutes = Int(next.departure.best.timeIntervalSince(previous.arrival.best) / 60)
+            let minutes = previous.transferMinutes(to: next)
             lines.append(String(kit: "Umstieg in %@ (%lld Min.): ", previous.destination.displayName, max(minutes, 0))
                          + Self.train(next, from: previous.destination) + seat(next))
         }

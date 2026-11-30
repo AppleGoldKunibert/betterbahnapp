@@ -3426,8 +3426,11 @@ final class MockProvider: TransitProvider, @unchecked Sendable {
                        isWalking: true, cancelled: false, stopovers: [], remarks: [], source: .bahnDe)
         var withWalk = Journey(legs: [journey.legs[0], walk, journey.legs[1]], source: .bahnDe)
         #expect(withWalk.missedConnection(after: 0) == nil)
-        // Arriving :49:30 leaves only half a minute: missed, as `connectionIssues` counts it.
+        // Arriving :49:30 shows as :49, a minute before :50: still caught, as `connectionIssues` counts it.
         withWalk.legs[0].arrival.actual = base.addingTimeInterval(49.5 * 60)
+        #expect(withWalk.missedConnection(after: 0) == nil)
+        // Arriving :50 leaves no minute: missed.
+        withWalk.legs[0].arrival.actual = base.addingTimeInterval(50 * 60)
         #expect(withWalk.missedConnection(after: 0)?.legIndex == 2)
         #expect(withWalk.missedConnection(after: 2) == nil)
     }
@@ -6849,6 +6852,19 @@ final class PositionsProtocol: URLProtocol, @unchecked Sendable {
     @Test func tightButPossible() {
         let journey = Journey(legs: [leg("ICE 1", "A", "B", dep: 0, arr: 60, arrDelay: 6), leg("ICE 2", "B", "C", dep: 70, arr: 120)], source: .bahnDe)
         #expect(journey.connectionIssues().first?.isBlocking == false)
+    }
+
+    /// An S2 arriving 17:46:40 (shown 17:46) and a U2 at 17:47: the transfer row said "1 min", the warning
+    /// "Nur 0 Min." and that it was missed. Both count the shown minutes now.
+    @Test func transferCountsShownMinutes() {
+        let journey = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 1 + 40.0 / 60),
+                                     leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        #expect(journey.legs[0].transferMinutes(to: journey.legs[1]) == 1)
+        #expect(journey.connectionIssues().isEmpty)
+        #expect(journey.missedConnection(after: 0) == nil)
+        let missed = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 2 + 10.0 / 60),
+                                    leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        #expect(missed.connectionIssues().first?.message == "Nur 0 Min. zum Umsteigen von S2 in U2.")
     }
 
     @Test func cancellation() {
