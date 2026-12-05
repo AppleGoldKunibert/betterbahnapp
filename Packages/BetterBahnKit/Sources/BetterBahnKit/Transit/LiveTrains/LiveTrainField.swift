@@ -31,6 +31,8 @@ public struct LiveTrainMarker: Sendable, Hashable, Identifiable {
     public var followsTrack: Bool
     /// The run of a train no Transitous trip matched (e.g. running later than Transitous thinks).
     public var journey: TrainSearchResult? = nil
+    /// The train's run number, when known, to tell it from the user's own train of the same line.
+    public var runNumber: Int? = nil
 
     /// How tapping opens the train's route; nil when it can't be looked up at all.
     public var opening: LiveTrainOpening? {
@@ -185,11 +187,11 @@ public struct LiveTrainField: Sendable {
             markers.append(LiveTrainMarker(id: "bahn.jetzt:\(train.id)", tripId: nil, name: train.name, coordinate: train.position.coordinate,
                                            nextStop: train.destination.map { Station.displayName(for: $0) }, speedKmh: train.position.speedKmh,
                                            isLongDistance: train.category.map { BahnDeClient.longDistanceCategories.contains($0.uppercased()) } ?? false,
-                                           followsTrack: false, journey: train.journey))
+                                           followsTrack: false, journey: train.journey, runNumber: train.number))
         }
         markers.removeAll { marker in
             (area.map { !$0.contains(marker.coordinate) } ?? false) || ownTrains.contains {
-                Self.normalized($0.name) == Self.normalized(marker.name) && $0.coordinate.distance(to: marker.coordinate) < Self.ownTrainRadius
+                Self.isSameTrain(own: $0.name, as: marker) && $0.coordinate.distance(to: marker.coordinate) < Self.ownTrainRadius
             }
         }
         guard markers.count > limit, let center = area?.center else { return Array(markers.prefix(limit)) }
@@ -215,7 +217,27 @@ public struct LiveTrainField: Sendable {
         }
         let segment = trip.segments[place.segment]
         return LiveTrainMarker(id: trip.id, tripId: trip.id, name: trip.name, coordinate: place.coordinate, nextStop: Station.displayName(for: segment.to),
-                               speedKmh: speed, isLongDistance: trip.isLongDistance, followsTrack: true)
+                               speedKmh: speed, isLongDistance: trip.isLongDistance, followsTrack: true, runNumber: trip.runNumber)
+    }
+
+    /// Whether `marker` is the user's own train named `own`. Feeds name a regional run differently ("RB24 (18328)"
+    /// in the journey, "RB24" on the map): the same line counts unless both run numbers are known and differ.
+    static func isSameTrain(own: String, as marker: LiveTrainMarker) -> Bool {
+        let (ownLine, ownNumber) = lineAndRunNumber(own)
+        let (markerLine, markerNumber) = lineAndRunNumber(marker.name)
+        if let ownNumber, let number = markerNumber ?? marker.runNumber {
+            // Feeds disagree on RE vs. RB and the line's spelling, but not on the run number.
+            return ownNumber == number
+        }
+        return ownLine == markerLine
+    }
+
+    /// "RB24 (18328)" → ("RB24", 18328); "ICE 79" → ("ICE79", nil).
+    static func lineAndRunNumber(_ name: String) -> (line: String, runNumber: Int?) {
+        guard let open = name.lastIndex(of: "("), name.hasSuffix(")"),
+              let number = Int(name[name.index(after: open)..<name.index(before: name.endIndex)].trimmingCharacters(in: .whitespaces))
+        else { return (normalized(name), nil) }
+        return (normalized(String(name[..<open])), number)
     }
 
     /// "ICE 79", "ice79" and "ICE  79" are the same train.
