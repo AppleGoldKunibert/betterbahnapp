@@ -6867,6 +6867,32 @@ final class PositionsProtocol: URLProtocol, @unchecked Sendable {
         #expect(missed.connectionIssues().first?.message == "Nur 0 Min. zum Umsteigen von S2 in U2.")
     }
 
+    /// "Doch geschafft": the missed transfer goes away everywhere, survives a refresh started before and a save,
+    /// and goes along to the Live Activity and commute Workers.
+    @Test func caughtTransferIsNoIssue() async throws {
+        let journey = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 3),
+                                     leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        let issue = try #require(journey.connectionIssues().first)
+        #expect(journey.brokenTransferIndices == [1])
+        let caught = try #require(journey.markingCaught(issue))
+        #expect(caught.id == journey.id)
+        #expect(caught.connectionIssues().isEmpty)
+        #expect(caught.brokenTransferIndices.isEmpty)
+        #expect(caught.isMarkedCaught(after: caught.legs[0]))
+        #expect(!journey.isMarkedCaught(after: journey.legs[0]))
+        // Only for the train it was said for: another train before it is checked again.
+        var other = caught
+        other.legs[0] = leg("S8", "A", "B", dep: 0, arr: 45, arrDelay: 3)
+        #expect(!other.connectionIssues().isEmpty)
+        // A refresh that started before the tap keeps it.
+        #expect(journey.keepingCaughtMarks(of: caught).connectionIssues().isEmpty)
+        let decoded = try JSONDecoder().decode(Journey.self, from: JSONEncoder().encode(caught))
+        #expect(decoded == caught)
+        #expect(LiveActivityPushJourney(caught, eva: { _ in nil }).legs.map(\.caught) == [nil, true])
+        #expect(LiveActivityPushJourney(journey, eva: { _ in nil }).legs.map(\.caught) == [nil, nil])
+        #expect(journey.markingCaught(.legCancelled(line: "S2", from: "A", to: "B")) == nil)
+    }
+
     @Test func cancellation() {
         let journey = Journey(legs: [leg("ICE 1", "A", "B", dep: 0, arr: 60, cancelled: true)], source: .bahnDe)
         #expect(journey.connectionIssues().first?.title == "ICE 1 fällt aus")

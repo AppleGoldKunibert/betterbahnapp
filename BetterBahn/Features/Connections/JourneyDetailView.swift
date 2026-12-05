@@ -214,7 +214,8 @@ struct JourneyDetailView: View {
                         TransferRow(from: leg, to: info.next, walk: info.walk, isPast: journey.isOver(),
                                     disposition: info.next.disposition(waitingFor: leg), warning: transferWarnings[leg.id],
                                     coachAdvice: coachAdvice[leg.id],
-                                    liftWarnings: liftAlerts.filter { $0.place == .transfer && $0.legID == leg.id }.map(\.alert.text))
+                                    liftWarnings: liftAlerts.filter { $0.place == .transfer && $0.legID == leg.id }.map(\.alert.text),
+                                    caught: journey.isMarkedCaught(after: leg))
                     }
                 }
             }
@@ -295,6 +296,7 @@ struct JourneyDetailView: View {
     private func refreshRealtime() async {
         guard !readOnly else { return }
         let refreshed = await model.journeyRefresher.refresh(journey).applying(Array(dispositions.values))
+            .keepingCaughtMarks(of: journey)
         if model.savedEntry(for: journey) == nil { model.rememberLive(refreshed) }
         guard refreshed != journey else { return }
         if let entry = model.savedEntry(for: journey) {
@@ -324,7 +326,7 @@ struct JourneyDetailView: View {
     /// Once neither source has live data any more, the refresh keeps the delays it already had.
     private func refreshRecentlyFinished() async {
         guard let entry = recentlyFinishedEntry else { return }
-        let refreshed = await model.journeyRefresher.refresh(journey)
+        let refreshed = await model.journeyRefresher.refresh(journey).keepingCaughtMarks(of: journey)
         guard refreshed != journey else { return }
         model.updateSavedJourneyData(id: entry.id, journey: refreshed)
         withAnimation { journey = refreshed }
@@ -360,6 +362,12 @@ struct JourneyDetailView: View {
         let rest = journey.legs[(index + 1)...]
         guard let next = rest.first(where: { !$0.isWalking }) else { return nil }
         return (next, rest.prefix(while: \.isWalking).first)
+    }
+
+    /// "Doch geschafft": the transfer worked after all, so its warning goes away.
+    private func markCaught(_ issue: ConnectionIssue) {
+        guard let marked = model.markCaught(issue, in: journey) else { return }
+        withAnimation(.snappy) { journey = marked }
     }
 
     @ViewBuilder
@@ -400,6 +408,18 @@ struct JourneyDetailView: View {
                         }
                         .pageButtonStyle(.prominent)
                         .tint(.brand)
+                        .controlSize(.large)
+                    }
+                    // The first missed transfer: the one the user is at.
+                    if let missed = issues.first(where: { if case .transferMissed = $0 { true } else { false } }) {
+                        Button {
+                            markCaught(missed)
+                        } label: {
+                            Label("Doch geschafft", systemImage: "checkmark.circle")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .pageButtonStyle()
                         .controlSize(.large)
                     }
                 }
@@ -725,11 +745,13 @@ struct TransferRow: View {
     var coachAdvice: CoachAdvice?
     /// Lifts out of order on the way from one platform to the other (#486).
     var liftWarnings: [String] = []
+    /// The user said they made it ("Doch geschafft").
+    var caught = false
     @Environment(\.appDesign) private var design
 
     private var minutes: Int { from.transferMinutes(to: to) }
     /// The connecting train waits for this one: the transfer works, however late the arrival looks.
-    private var held: Bool { disposition == .waiting && !isPast }
+    private var held: Bool { (disposition == .waiting || caught) && !isPast }
     private var broken: Bool { minutes < 0 && !isPast && !held }
     private var color: Color {
         if held { return .punctual }

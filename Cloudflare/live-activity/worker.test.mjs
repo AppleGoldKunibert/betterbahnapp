@@ -299,6 +299,21 @@ test("a train IRIS doesn't know keeps the app's times and isn't looked up again"
     assert.equal(fetch.pushes().length, 0);
 });
 
+test("a missed transfer warns until the user says they caught it, counted in shown minutes", () => {
+    const leg = (line, departure, arrival, extra = {}) => ({
+        line, product: "regional", night: false, cancelled: false, origin: "A", destination: "B",
+        departure: { planned: departure }, arrival: { planned: arrival }, stops: [], ...extra,
+    });
+    const s2 = leg("S2", m(0), m(20), { arrival: { planned: m(20), actual: m(21) + 40 } });
+    const u2 = leg("U2", m(22), m(40));
+    // 12:21:40 shows as 12:21, a minute before 12:22: caught.
+    assert.equal(contentState({ legs: [s2, u2] }, m(5)).warning, undefined);
+    const late = { ...s2, arrival: { planned: m(20), actual: m(22) + 10 } };
+    assert.equal(contentState({ legs: [late, u2] }, m(5)).warning, "Umstieg in A klappt nicht mehr");
+    assert.equal(contentState({ legs: [late, { ...u2, caught: true }] }, m(5)).warning, undefined);
+    assert.equal(sanitizeJourney({ legs: [late, { ...u2, caught: true }] }).legs[1].caught, true);
+});
+
 test("a cancellation DB reports shows with its warning", async () => {
     const env = await environment();
     await handedOver(env);

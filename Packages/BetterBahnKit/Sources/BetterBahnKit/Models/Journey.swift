@@ -536,6 +536,9 @@ public struct Leg: Codable, Sendable, Hashable, Identifiable {
     public var geometry: [Coordinate]?
     /// Whether DB's dispatchers let this train wait for the one arriving before it (from bahn.expert).
     public var waitDecision: WaitDecision?
+    /// `Leg.id` of the train before, when the user said they caught this one after it ("Doch geschafft"):
+    /// that transfer no longer counts as missed, however the live times look.
+    public var caughtAfterLegID: String?
 
     public init(origin: Station, destination: Station, departure: TimeInfo, arrival: TimeInfo,
                 departurePlatform: PlatformInfo?, arrivalPlatform: PlatformInfo?, tripId: String?,
@@ -562,7 +565,7 @@ public struct Leg: Codable, Sendable, Hashable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case origin, destination, departure, arrival, departurePlatform, arrivalPlatform, tripId, line, direction
-        case isWalking, cancelled, stopovers, remarks, messages, source, geometry, waitDecision
+        case isWalking, cancelled, stopovers, remarks, messages, source, geometry, waitDecision, caughtAfterLegID
     }
 
     /// Custom-decoded so journeys saved before `messages` existed still load.
@@ -585,6 +588,7 @@ public struct Leg: Codable, Sendable, Hashable, Identifiable {
         source = try c.decode(DataSource.self, forKey: .source)
         geometry = try c.decodeIfPresent([Coordinate].self, forKey: .geometry)
         waitDecision = try c.decodeIfPresent(WaitDecision.self, forKey: .waitDecision)
+        caughtAfterLegID = try c.decodeIfPresent(String.self, forKey: .caughtAfterLegID)
     }
 }
 
@@ -652,7 +656,7 @@ public struct Journey: Codable, Sendable, Hashable, Identifiable {
         let transit = transitLegs
         guard transit.count > 1 else { return [] }
         return (1..<transit.count).filter {
-            transit[$0].departure.best < transit[$0 - 1].arrival.best && !transit[$0].waits(for: transit[$0 - 1])
+            transit[$0].departure.best < transit[$0 - 1].arrival.best && !transit[$0].isCaught(after: transit[$0 - 1])
         }
     }
 }

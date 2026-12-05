@@ -111,7 +111,7 @@ export function sanitizeJourney(input) {
             product: leg.product, night: leg.night === true, cancelled: leg.cancelled === true,
             origin: leg.origin, originEva: eva(leg.originEva), destination: leg.destination, destinationEva: eva(leg.destinationEva),
             departure, arrival, departurePlatform: platform(leg.departurePlatform), arrivalPlatform: platform(leg.arrivalPlatform),
-            stops,
+            stops, caught: leg.caught === true ? true : null,
         }));
     }
     return { legs: result };

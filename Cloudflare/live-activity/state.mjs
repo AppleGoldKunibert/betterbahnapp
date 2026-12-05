@@ -116,14 +116,15 @@ function nextStopDelay(leg, now) {
     return delayMinutes(next ? next.arrival : leg.arrival) ?? 0;
 }
 
-/// The title of the first blocking `ConnectionIssue`: a cancelled train, else a transfer under a minute.
+/// The title of the first blocking `ConnectionIssue`: a cancelled train, else a transfer under a minute between
+/// the times as shown (whole minutes, `Leg.transferMinutes`) that the user didn't say they caught.
 function warning(legs) {
     const cancelled = legs.find(leg => leg.cancelled);
     if (cancelled) return `${cancelled.line} fällt aus`;
     for (let index = 1; index < legs.length; index++) {
         const arriving = legs[index - 1], departing = legs[index];
-        if (arriving.cancelled || departing.cancelled) continue;
-        const buffer = Math.floor((best(departing.departure) - best(arriving.arrival)) / 60);
+        if (arriving.cancelled || departing.cancelled || departing.caught) continue;
+        const buffer = Math.floor(best(departing.departure) / 60) - Math.floor(best(arriving.arrival) / 60);
         if (buffer < 1) return `Umstieg in ${departing.origin} klappt nicht mehr`;
     }
     return null;

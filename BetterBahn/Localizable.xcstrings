@@ -61,6 +61,16 @@
         }
       }
     },
+    "Doch geschafft" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Made It After All"
+          }
+        }
+      }
+    },
     "Du bist mit diesem Triebzug noch nicht gefahren." : {
       "localizations" : {
         "en" : {

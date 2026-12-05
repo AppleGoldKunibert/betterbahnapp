@@ -52,6 +52,8 @@ public struct LiveActivityPushJourney: Codable, Sendable, Equatable {
         public var departurePlatform: Platform?
         public var arrivalPlatform: Platform?
         public var stops: [Stop]
+        /// The user said they caught this train after the one before ("Doch geschafft"); left out otherwise.
+        public var caught: Bool?
     }
 
     /// The journey's train legs (walks don't show in the Live Activity).
@@ -59,7 +61,8 @@ public struct LiveActivityPushJourney: Codable, Sendable, Equatable {
 
     /// `eva` finds a station's EVA number; the default needs no network (`evaNumber(for:)`).
     public init(_ journey: Journey, eva: (Station) -> String? = LiveActivityPushJourney.evaNumber(for:)) {
-        legs = journey.transitLegs.map { leg in
+        let transit = journey.transitLegs
+        legs = transit.enumerated().map { index, leg in
             let line = leg.line
             let category = line.flatMap { TimetablesClient.category(from: $0.name) }
             let number = line?.dispatchNumber
@@ -72,7 +75,8 @@ public struct LiveActivityPushJourney: Codable, Sendable, Equatable {
                        departurePlatform: Platform(leg.departurePlatform), arrivalPlatform: Platform(leg.arrivalPlatform),
                        stops: leg.stopovers.dropFirst().compactMap { stop in
                            stop.arrival.map { Stop(eva: eva(stop.station), arrival: Time($0)) }
-                       })
+                       },
+                       caught: index > 0 && leg.caughtAfterLegID == transit[index - 1].id ? true : nil)
         }
     }
 

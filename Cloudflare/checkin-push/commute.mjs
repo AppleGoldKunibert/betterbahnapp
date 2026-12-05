@@ -28,7 +28,8 @@ const PLATFORM_WINDOW = 2 * 60 * MINUTE;
 // MARK: - HTTP
 
 /// PUT /commutes/<id> { secret, deviceToken, sandbox, journeys: [{ id, threshold, legs: [{ line, category,
-/// number, from: { eva, name, time }, to: { eva, name, time } }] }] } → 200 { watched: [journey id] }.
+/// number, from: { eva, name, time }, to: { eva, name, time }, caught? }] }] } → 200 { watched: [journey id] }.
+/// `caught`: the user said they made the transfer into this train, so it isn't reported as missed.
 ///
 /// Replaces what is looked at for this device; the first PUT with an ID signs the device up, an empty list
 /// signs it off. `watched` names the journeys whose every train was found in IRIS' schedule: the app reports
@@ -59,7 +60,7 @@ export async function handleCommute(id, body, env, now, fetchUpstream) {
         for (const [index, leg] of journey.legs.entries()) {
             const old = before?.legs[index];
             if (old && sameLeg(old, leg)) {
-                legs.push(old);
+                legs.push({ ...old, caught: leg.caught });
                 continue;
             }
             const departure = await scheduled(iris, leg, leg.from, "departure");
@@ -99,10 +100,11 @@ function validJourneys(journeys) {
     return journeys.map(journey => ({
         id: journey.id,
         threshold: journey.threshold,
-        legs: journey.legs.map(({ line, category, number, from, to }) => ({
+        legs: journey.legs.map(({ line, category, number, from, to, caught }) => ({
             line, category, number: number.replace(/^0+(?=\d)/, ""),
             from: { eva: from.eva, name: from.name, time: from.time },
             to: { eva: to.eva, name: to.name, time: to.time },
+            ...(caught === true ? { caught: true } : {}),
         })),
     }));
 }
@@ -280,7 +282,7 @@ export function alerts(journey, live, now) {
         // The destination's platform matters only for a transfer there.
         if (index + 1 < legs.length) platform(arrival, "arrival", leg.to.name, transferAfter);
 
-        if (index > 0 && transferBefore != null && departure.actual > now) {
+        if (index > 0 && transferBefore != null && departure.actual > now && !leg.caught) {
             const previous = legs[index - 1];
             const plannedBuffer = Math.floor((departure.planned - live[index - 1].arrival.planned) / MINUTE);
             const level = transferBefore < 1 ? "missed" : transferBefore < 5 && plannedBuffer >= 5 ? "risk" : null;

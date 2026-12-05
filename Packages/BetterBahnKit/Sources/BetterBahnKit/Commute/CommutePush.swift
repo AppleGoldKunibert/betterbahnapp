@@ -34,6 +34,8 @@ public struct CommuteWatch: Codable, Sendable, Equatable {
         public var number: String
         public var from: Stop
         public var to: Stop
+        /// The user said they caught this train after the one before ("Doch geschafft"); left out otherwise.
+        public var caught: Bool?
     }
 
     public struct Stop: Codable, Sendable, Equatable {
@@ -48,13 +50,15 @@ public struct CommuteWatch: Codable, Sendable, Equatable {
     public static func make(journeyID: UUID, journey: Journey, threshold: Int,
                             eva: @Sendable (Station) async -> String?) async -> CommuteWatch? {
         var legs: [Leg] = []
-        for leg in journey.transitLegs {
+        let transit = journey.transitLegs
+        for (index, leg) in transit.enumerated() {
             guard let line = leg.line, let number = line.dispatchNumber,
                   let category = TimetablesClient.category(from: line.name),
                   let fromEVA = await eva(leg.origin), let toEVA = await eva(leg.destination) else { return nil }
             legs.append(Leg(line: line.displayName, category: category, number: number,
                             from: Stop(eva: fromEVA, name: leg.origin.displayName, time: Int(leg.departure.planned.timeIntervalSince1970)),
-                            to: Stop(eva: toEVA, name: leg.destination.displayName, time: Int(leg.arrival.planned.timeIntervalSince1970))))
+                            to: Stop(eva: toEVA, name: leg.destination.displayName, time: Int(leg.arrival.planned.timeIntervalSince1970)),
+                            caught: index > 0 && leg.caughtAfterLegID == transit[index - 1].id ? true : nil))
         }
         guard !legs.isEmpty else { return nil }
         return CommuteWatch(id: journeyID.uuidString, threshold: threshold, legs: legs)
