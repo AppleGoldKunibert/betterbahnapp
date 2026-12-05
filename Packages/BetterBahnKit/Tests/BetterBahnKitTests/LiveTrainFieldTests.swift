@@ -138,6 +138,24 @@ import Testing
         #expect(markers.map(\.id) == ["other"])
     }
 
+    @Test func ownTrainWithRunNumberHidesItsMarkerOfTheLine() throws {
+        // The journey names it "RB24 (18328)", the map's trip only "RB24".
+        let own = [(name: "RB24 (18328)", coordinate: Self.track[0])]
+        let field = LiveTrainField(segments: [Self.segment(trip: "own", name: "RB24", longDistance: false)],
+                                   running: [], ownTrains: own)
+        #expect(field.markers(at: Self.start.addingTimeInterval(1)).isEmpty)
+        // Another run of the line close by stays.
+        var other = Self.segment(trip: "other", name: "RB24", longDistance: false)
+        other.runNumber = 18330
+        let withOther = LiveTrainField(segments: [other], running: [], ownTrains: own)
+        #expect(withOther.markers(at: Self.start.addingTimeInterval(1)).map(\.id) == ["other"])
+        // bahn.jetzt's train of the same run, filed as RE.
+        let unmatched = LiveTrainField(segments: [], running: [
+            Self.running("RE 24", category: "RE", number: 18328, line: "RE24", at: Self.track[0], time: Self.start, speed: 30),
+        ], ownTrains: own)
+        #expect(unmatched.markers(at: Self.start).isEmpty)
+    }
+
     @Test func limitKeepsTheTrainsNearTheMiddle() {
         let running = (0 ..< 10).map { index in
             Self.running("S \(index)", category: "S", number: index, at: Coordinate(latitude: 50 + Double(index) * 0.05, longitude: 8.5),
