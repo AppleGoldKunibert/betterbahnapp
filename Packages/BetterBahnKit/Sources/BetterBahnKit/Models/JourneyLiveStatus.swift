@@ -52,7 +52,7 @@ public struct JourneyLiveStatus: Sendable, Hashable {
         var transfer: Transfer?
         if index + 1 < legs.count, case .riding = step, leg.arrival.best.timeIntervalSince(now) <= transferLeadTime {
             let next = legs[index + 1]
-            transfer = Transfer(next: next, minutes: minutes(from: leg.arrival.best, to: next.departure.best),
+            transfer = Transfer(next: next, minutes: leg.transferMinutes(to: next),
                                 disposition: next.disposition(waitingFor: leg))
         }
         return JourneyLiveStatus(step: step, nextTransfer: transfer, upcomingLegs: Array(legs[index...]))

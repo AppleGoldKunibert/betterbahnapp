@@ -122,12 +122,24 @@ public struct MissedConnection: Sendable, Hashable {
     public var earliestDeparture: Date
 }
 
+public extension Date {
+    /// This time with its seconds cut off, as the app shows it ("17:46" for 17:46:40).
+    var wholeMinute: Date { Date(timeIntervalSinceReferenceDate: (timeIntervalSinceReferenceDate / 60).rounded(.down) * 60) }
+}
+
 public extension Leg {
     /// The earliest departure that can be caught after this leg arrives.
-    var earliestConnection: Date { arrival.best.addingTimeInterval(TrainPicker.minimumTransfer) }
+    var earliestConnection: Date { arrival.best.wholeMinute.addingTimeInterval(TrainPicker.minimumTransfer) }
 
     /// Whether `next` can still be caught after this leg arrives.
-    func catches(_ next: Leg) -> Bool { next.departure.best >= earliestConnection }
+    func catches(_ next: Leg) -> Bool { next.departure.best.wholeMinute >= earliestConnection }
+
+    /// Minutes to change from this leg to `next`, between the times as shown (whole minutes), so the
+    /// warnings, the transfer row and the Live Activity all name the same number: 17:46 → 17:47 is 1 min,
+    /// however many seconds the live data has.
+    func transferMinutes(to next: Leg) -> Int {
+        Int((next.departure.best.wholeMinute.timeIntervalSince(arrival.best.wholeMinute) / 60).rounded())
+    }
 }
 
 public extension Journey {

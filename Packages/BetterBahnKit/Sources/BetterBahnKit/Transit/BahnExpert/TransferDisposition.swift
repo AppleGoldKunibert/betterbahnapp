@@ -54,6 +54,12 @@ public extension Leg {
     func waits(for arriving: Leg) -> Bool {
         disposition(waitingFor: arriving) == .waiting
     }
+
+    /// The transfer from `arriving` works whatever the times say: DB holds this train for it, or the user
+    /// said they caught it ("Doch geschafft").
+    func isCaught(after arriving: Leg) -> Bool {
+        caughtAfterLegID == arriving.id || waits(for: arriving)
+    }
 }
 
 public extension Journey {

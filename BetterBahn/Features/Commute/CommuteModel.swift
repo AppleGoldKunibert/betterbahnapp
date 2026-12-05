@@ -109,7 +109,7 @@ extension AppModel {
         }
         func trains(_ list: [SavedJourney]) -> [String] {
             list.filter { $0.commute != nil }.map { entry in
-                entry.id.uuidString + entry.journey.transitLegs.map { "\($0.line?.name ?? "")\($0.origin.id)\($0.departure.planned)\($0.destination.id)" }.joined()
+                entry.id.uuidString + entry.journey.transitLegs.map { "\($0.line?.name ?? "")\($0.origin.id)\($0.departure.planned)\($0.destination.id)\($0.caughtAfterLegID ?? "")" }.joined()
             }
         }
         if days(old) != days(savedJourneys) { scheduleCommuteQuestions() }

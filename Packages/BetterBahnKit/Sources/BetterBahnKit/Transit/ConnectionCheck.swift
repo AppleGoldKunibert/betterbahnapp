@@ -62,9 +62,10 @@ public extension Journey {
         for index in 1..<transit.count {
             let arriving = transit[index - 1], departing = transit[index]
             guard !arriving.cancelled, !departing.cancelled else { continue }
-            // DB's dispatchers hold the connecting train: it's caught however late the arrival looks.
-            guard !departing.waits(for: arriving) else { continue }
-            let buffer = Int(((departing.departure.best.timeIntervalSince(arriving.arrival.best)) / 60).rounded(.down))
+            // DB's dispatchers hold the connecting train, or the user said they made it: caught however
+            // late the arrival looks.
+            guard !departing.isCaught(after: arriving) else { continue }
+            let buffer = arriving.transferMinutes(to: departing)
             let station = departing.origin.displayName
             let a = arriving.line?.name ?? "Zug", d = departing.line?.name ?? "Zug"
             if buffer < minimumTransfer {
@@ -95,6 +96,36 @@ public extension Journey {
                 $0.cancelled && lineName($0) == line && $0.origin.displayName == from && $0.destination.displayName == to
             }
         }
+    }
+
+    /// The journey with the transfer `issue` is about marked as caught ("Doch geschafft"): it no longer shows
+    /// as missed anywhere. Nil when the issue isn't about a transfer of this journey.
+    func markingCaught(_ issue: ConnectionIssue) -> Journey? {
+        guard case .transferMissed = issue, let arriving = leg(for: issue),
+              let arrivingIndex = legs.firstIndex(of: arriving), let nextIndex = nextTransitLegIndex(after: arrivingIndex)
+        else { return nil }
+        var journey = self
+        journey.legs[nextIndex].caughtAfterLegID = arriving.id
+        return journey
+    }
+
+    /// `self` with the "Doch geschafft" marks `other` has on the same legs: a refresh that started before the
+    /// user tapped it mustn't undo it.
+    func keepingCaughtMarks(of other: Journey) -> Journey {
+        let marks = Dictionary(other.legs.compactMap { leg in leg.caughtAfterLegID.map { (leg.id, $0) } },
+                               uniquingKeysWith: { first, _ in first })
+        guard !marks.isEmpty else { return self }
+        var journey = self
+        for index in journey.legs.indices where journey.legs[index].caughtAfterLegID == nil {
+            journey.legs[index].caughtAfterLegID = marks[journey.legs[index].id]
+        }
+        return journey
+    }
+
+    /// Whether the user said they caught the train after the transit leg `arriving`.
+    func isMarkedCaught(after arriving: Leg) -> Bool {
+        guard let index = legs.firstIndex(of: arriving), let next = nextTransitLegIndex(after: index) else { return false }
+        return legs[next].caughtAfterLegID == arriving.id
     }
 
     /// Over 10 minutes after its (realtime) arrival.

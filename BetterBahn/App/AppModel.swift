@@ -334,7 +334,15 @@ final class AppModel {
     /// saved journey in place, without touching its version history or already-sent notifications.
     func updateSavedJourneyData(id: UUID, journey: Journey) {
         guard let index = savedJourneys.firstIndex(where: { $0.id == id }) else { return }
-        savedJourneys[index].journey = journey
+        savedJourneys[index].journey = journey.keepingCaughtMarks(of: savedJourneys[index].journey)
+    }
+
+    /// "Doch geschafft": the user caught the train after `issue`'s transfer after all, so it stops showing as
+    /// missed everywhere (the warning, the Live Activity, the widgets and the push notifications).
+    func markCaught(_ issue: ConnectionIssue, in journey: Journey) -> Journey? {
+        guard let marked = journey.markingCaught(issue) else { return nil }
+        if let entry = savedEntry(for: journey) { updateSavedJourneyData(id: entry.id, journey: marked) }
+        return marked
     }
 
     func toggleFavorite(_ station: Station) {
@@ -1393,6 +1401,7 @@ final class AppModel {
         }
         // The notifications above await too, so check again before storing.
         guard let storeIndex = stillSavedIndex(of: entry) else { return }
+        updated.journey = updated.journey.keepingCaughtMarks(of: savedJourneys[storeIndex].journey)
         if updated != savedJourneys[storeIndex] { savedJourneys[storeIndex] = updated }
         await scheduleExitReminderSync(after: .zero).value
         await notifyPassengerRights(for: entry.id)

@@ -593,7 +593,7 @@ in `project.pbxproj`: new files join their target automatically.
   the sources answer (the timetable after `LoadingDeadline.liveData` if DB is slow, bahn.de before and after the
   referee), each version with the baseline.
 - `JourneyReplanner` (`continuations`, `fastestFirst`; `currentTrain`: the train "Reise bearbeiten" starts on, the one ridden or
-  the next; `passedViaCount`: vias behind the exit, matched in order along all stops so a round trip's late via stays ahead), `ConnectionCheck` (`ConnectionIssue`, `JourneyRefresher`: `refreshEnds`
+  the next; `passedViaCount`: vias behind the exit, matched in order along all stops so a round trip's late via stays ahead), `ConnectionCheck` (`ConnectionIssue`; transfers count whole shown minutes, `Leg.transferMinutes`; "Doch geschafft" sets `Leg.caughtAfterLegID` via `markingCaught`, kept across refreshes by `keepingCaughtMarks` and sent to the Live Activity and commute Workers as `caught`; `JourneyRefresher`: `refreshEnds`
   for every result on screen, `refresh` through `LiveRun`), `ExitReminder`, `PlatformChange` (push,
   ignores sectors/bus bays), `TrainRoutePlanner`, `ViaRoutePlanner` (vias without stay keep a through train as one
   leg), `TrainPicker` ("Anderer Zug": `replacing` + `MissedConnection` #226, `reroutes` "Andere Routenführung",

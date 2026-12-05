@@ -285,6 +285,25 @@ test("warns again about a transfer after the journey was replanned", async () =>
     });
 });
 
+test("a transfer the user said they caught is no missed connection", async () => {
+    const env = await environment();
+    const station = (name, eva, hhmm) => ({ eva, name, time: at(hhmm) / 1000 });
+    const s1 = { line: "S 1", category: "S", number: "1234",
+        from: station("Berlin Gesundbrunnen", "8011102", "0818"), to: station("Berlin Friedrichstraße", "8011306", "0835") };
+    const iris = {
+        ...baseIris,
+        "plan/8011102/261019/08": plan(planned("g-1", "3354", { ar: "2610190814", pp: "7" }),
+            `<s id="g-2"><tl c="S" n="1234"/><dp pt="2610190818" pp="1"/></s>`),
+        "plan/8011306/261019/08": plan(`<s id="f-2"><tl c="S" n="1234"/><ar pt="2610190835" pp="3"/></s>`),
+        "fchg/8011102": plan(`<s id="g-1" eva="8011102"><ar ct="2610190819"/></s>`),
+        "fchg/8011306": plan(),
+    };
+    const { fetch, pushes } = upstream(iris);
+    await put(env, { journeys: [{ id: "J4", threshold: 10, legs: [re3, { ...s1, caught: true }] }] }, fetch);
+    await processDueCommutes(env, now, { fetch });
+    assert.equal(pushes.length, 0);
+});
+
 test("forgets journeys that have arrived", async () => {
     const env = await environment();
     const { fetch } = upstream(baseIris);

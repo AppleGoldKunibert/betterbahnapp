@@ -3426,8 +3426,11 @@ final class MockProvider: TransitProvider, @unchecked Sendable {
                        isWalking: true, cancelled: false, stopovers: [], remarks: [], source: .bahnDe)
         var withWalk = Journey(legs: [journey.legs[0], walk, journey.legs[1]], source: .bahnDe)
         #expect(withWalk.missedConnection(after: 0) == nil)
-        // Arriving :49:30 leaves only half a minute: missed, as `connectionIssues` counts it.
+        // Arriving :49:30 shows as :49, a minute before :50: still caught, as `connectionIssues` counts it.
         withWalk.legs[0].arrival.actual = base.addingTimeInterval(49.5 * 60)
+        #expect(withWalk.missedConnection(after: 0) == nil)
+        // Arriving :50 leaves no minute: missed.
+        withWalk.legs[0].arrival.actual = base.addingTimeInterval(50 * 60)
         #expect(withWalk.missedConnection(after: 0)?.legIndex == 2)
         #expect(withWalk.missedConnection(after: 2) == nil)
     }
@@ -6849,6 +6852,45 @@ final class PositionsProtocol: URLProtocol, @unchecked Sendable {
     @Test func tightButPossible() {
         let journey = Journey(legs: [leg("ICE 1", "A", "B", dep: 0, arr: 60, arrDelay: 6), leg("ICE 2", "B", "C", dep: 70, arr: 120)], source: .bahnDe)
         #expect(journey.connectionIssues().first?.isBlocking == false)
+    }
+
+    /// An S2 arriving 17:46:40 (shown 17:46) and a U2 at 17:47: the transfer row said "1 min", the warning
+    /// "Nur 0 Min." and that it was missed. Both count the shown minutes now.
+    @Test func transferCountsShownMinutes() {
+        let journey = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 1 + 40.0 / 60),
+                                     leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        #expect(journey.legs[0].transferMinutes(to: journey.legs[1]) == 1)
+        #expect(journey.connectionIssues().isEmpty)
+        #expect(journey.missedConnection(after: 0) == nil)
+        let missed = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 2 + 10.0 / 60),
+                                    leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        #expect(missed.connectionIssues().first?.message == "Nur 0 Min. zum Umsteigen von S2 in U2.")
+    }
+
+    /// "Doch geschafft": the missed transfer goes away everywhere, survives a refresh started before and a save,
+    /// and goes along to the Live Activity and commute Workers.
+    @Test func caughtTransferIsNoIssue() async throws {
+        let journey = Journey(legs: [leg("S2", "A", "B", dep: 0, arr: 45, arrDelay: 3),
+                                     leg("U2", "B", "C", dep: 47, arr: 60)], source: .bahnDe)
+        let issue = try #require(journey.connectionIssues().first)
+        #expect(journey.brokenTransferIndices == [1])
+        let caught = try #require(journey.markingCaught(issue))
+        #expect(caught.id == journey.id)
+        #expect(caught.connectionIssues().isEmpty)
+        #expect(caught.brokenTransferIndices.isEmpty)
+        #expect(caught.isMarkedCaught(after: caught.legs[0]))
+        #expect(!journey.isMarkedCaught(after: journey.legs[0]))
+        // Only for the train it was said for: another train before it is checked again.
+        var other = caught
+        other.legs[0] = leg("S8", "A", "B", dep: 0, arr: 45, arrDelay: 3)
+        #expect(!other.connectionIssues().isEmpty)
+        // A refresh that started before the tap keeps it.
+        #expect(journey.keepingCaughtMarks(of: caught).connectionIssues().isEmpty)
+        let decoded = try JSONDecoder().decode(Journey.self, from: JSONEncoder().encode(caught))
+        #expect(decoded == caught)
+        #expect(LiveActivityPushJourney(caught, eva: { _ in nil }).legs.map(\.caught) == [nil, true])
+        #expect(LiveActivityPushJourney(journey, eva: { _ in nil }).legs.map(\.caught) == [nil, nil])
+        #expect(journey.markingCaught(.legCancelled(line: "S2", from: "A", to: "B")) == nil)
     }
 
     @Test func cancellation() {

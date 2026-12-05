@@ -91,7 +91,7 @@ public extension Journey {
         var text = String(kit: "Umstieg in %@", name)
         if let delay = delay(next.departure) { text += " (\(delay))" }
         if !next.origin.isSamePlace(as: leg.destination) { text = String(kit: "%@ ab %@", text, next.origin.displayName) }
-        let minutes = Int((next.departure.best.timeIntervalSince(leg.arrival.best) / 60).rounded(.down))
+        let minutes = leg.transferMinutes(to: next)
         if minutes < 0, disposition != .waiting {
             text += String(kit: ", fährt vor der Ankunft ab")
         } else {
