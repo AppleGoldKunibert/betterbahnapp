@@ -267,6 +267,17 @@ import Testing
         atDestination.arrivalPlanned = Self.time("2026-09-27T08:20:00Z")
         #expect(TraewellingClient.splitStopover(tripEnd: atDestination, in: Self.leg.stopovers) == nil)
     }
+
+    /// Träwelling's current trip stopovers have no top-level `name` and their `id` is the stopover's,
+    /// not the station's: name and station ID come from `station`.
+    @Test func tripStopWithoutNameUsesItsStation() throws {
+        let stop = try JSONDecoding.decoder.decode(TraewellingTrip.Stop.self, from: Data("""
+        {"id":987654,"uuid":null,"station":{"id":200,"name":"Singen(Hohentwiel)","ibnr":8000073},
+         "arrivalPlanned":"2026-09-27T06:55:00+02:00","departurePlanned":null,"cancelled":false}
+        """.utf8))
+        #expect(stop.name == "Singen(Hohentwiel)")
+        #expect(stop.stationID == 200)
+    }
 }
 
 /// Real-world case (#449): Träwelling's board in Berlin Hbf lists ICE 1206 twice at 16:09, first
