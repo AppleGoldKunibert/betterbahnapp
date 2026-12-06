@@ -90,14 +90,35 @@ public struct TraewellingDeparture: Decodable, Sendable {
 
 public struct TraewellingTrip: Decodable, Sendable {
     public struct Stop: Decodable, Sendable {
-        /// Träwelling station ID (`stopoverId` is the stopover itself).
+        /// Older Träwelling versions sent the station ID here; newer ones send the stopover's own ID
+        /// and only `station` carries the station, so use `stationID`.
         public var id: Int
+        /// The station's name: Träwelling dropped the top-level `name` (December 2026), so it comes
+        /// from `station.name` when missing.
         public var name: String
         public var station: TraewellingStation?
         public var arrivalPlanned: Date?
         public var departurePlanned: Date?
 
         public var stationID: Int { station?.id ?? id }
+
+        private enum CodingKeys: String, CodingKey { case id, name, station, arrivalPlanned, departurePlanned }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(Int.self, forKey: .id)
+            station = try c.decodeIfPresent(TraewellingStation.self, forKey: .station)
+            if let own = try c.decodeIfPresent(String.self, forKey: .name) {
+                name = own
+            } else if let station {
+                name = station.name
+            } else {
+                throw DecodingError.keyNotFound(CodingKeys.name, .init(codingPath: c.codingPath,
+                    debugDescription: "Stopover has neither name nor station"))
+            }
+            arrivalPlanned = try c.decodeIfPresent(Date.self, forKey: .arrivalPlanned)
+            departurePlanned = try c.decodeIfPresent(Date.self, forKey: .departurePlanned)
+        }
     }
     public var id: Int?
     public var lineName: String?
